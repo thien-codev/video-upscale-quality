@@ -27,6 +27,9 @@ if [ ! -f "$INPUT" ]; then
     exit 1
 fi
 
+# Create folder structure
+mkdir -p upscaled_videos/{hd,2k,4k,8k}
+
 echo "🎬 Multi-Resolution Upscaling Pipeline"
 echo "Input: $INPUT"
 echo "Output prefix: $PREFIX"
@@ -36,7 +39,7 @@ echo ""
 echo "════════════════════════════════════════"
 echo "STEP 1/4: Creating 1080p Master (AI)"
 echo "════════════════════════════════════════"
-MASTER_1080P="${PREFIX}_master_1080p.mp4"
+MASTER_1080P="upscaled_videos/hd/${PREFIX}_master_1080p.mp4"
 python3 upscale_video.py "$INPUT" \
     --device mps \
     --tile 256 \
@@ -52,7 +55,7 @@ echo ""
 echo "════════════════════════════════════════"
 echo "STEP 2/4: Creating HD Output"
 echo "════════════════════════════════════════"
-HD_OUTPUT="${PREFIX}_hd_1080p.mp4"
+HD_OUTPUT="upscaled_videos/hd/${PREFIX}_hd_1080p.mp4"
 cp "$MASTER_1080P" "$HD_OUTPUT"
 echo "✅ HD (1920×1080): $HD_OUTPUT"
 
@@ -61,7 +64,7 @@ echo ""
 echo "════════════════════════════════════════"
 echo "STEP 3/4: Creating 2K Output"
 echo "════════════════════════════════════════"
-OUTPUT_2K="${PREFIX}_2k_2560x1440.mp4"
+OUTPUT_2K="upscaled_videos/2k/${PREFIX}_2k_2560x1440.mp4"
 echo "Upscaling 1080p → 2K (Lanczos)..."
 ffmpeg -i "$MASTER_1080P" \
     -vf "scale=2560:1440:flags=lanczos" \
@@ -79,8 +82,8 @@ echo ""
 echo "════════════════════════════════════════"
 echo "STEP 4/4: Creating 4K & 8K Outputs"
 echo "════════════════════════════════════════"
-OUTPUT_4K="${PREFIX}_4k_3840x2160.mp4"
-OUTPUT_8K="${PREFIX}_8k_7680x4320.mp4"
+OUTPUT_4K="upscaled_videos/4k/${PREFIX}_4k_3840x2160.mp4"
+OUTPUT_8K="upscaled_videos/8k/${PREFIX}_8k_7680x4320.mp4"
 
 echo "Upscaling 1080p → 4K (Lanczos)..."
 ffmpeg -i "$MASTER_1080P" \
@@ -112,14 +115,12 @@ echo "════════════════════════�
 echo "✅ ALL RESOLUTIONS COMPLETE!"
 echo "════════════════════════════════════════"
 echo ""
-echo "📁 Output Files Created:"
-echo "  1. HD:   $HD_OUTPUT"
-echo "  2. 2K:   $OUTPUT_2K"
-echo "  3. 4K:   $OUTPUT_4K"
-echo "  4. 8K:   $OUTPUT_8K"
-echo ""
-echo "Master file (kept for reference):"
-echo "  • $MASTER_1080P"
+echo "📁 Output Folder Structure:"
+echo "upscaled_videos/"
+echo "  ├── hd/   → $HD_OUTPUT"
+echo "  ├── 2k/   → $OUTPUT_2K"
+echo "  ├── 4k/   → $OUTPUT_4K"
+echo "  └── 8k/   → $OUTPUT_8K"
 echo ""
 echo "File Sizes:"
-ls -lh "$HD_OUTPUT" "$OUTPUT_2K" "$OUTPUT_4K" "$OUTPUT_8K" 2>/dev/null | awk '{print "  " $9 " → " $5}'
+ls -lh upscaled_videos/{hd,2k,4k,8k}/${PREFIX}* 2>/dev/null | awk '{print "  " $9 " → " $5}'
