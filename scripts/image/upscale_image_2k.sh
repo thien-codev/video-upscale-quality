@@ -24,7 +24,7 @@ if [ ! -f "$INPUT" ]; then
     exit 1
 fi
 
-echo "🖼️  Upscaling image to 2K (2560×1440)..."
+echo "🖼️  Upscaling image to 2K (max 2560×1440, aspect ratio preserved)..."
 echo "Input:  $INPUT"
 echo "Output: $OUTPUT"
 echo ""
@@ -48,11 +48,12 @@ temp_path = sys.argv[1]
 output_path = sys.argv[2]
 
 img = Image.open(temp_path)
-img_2k = img.resize((2560, 1440), Image.Resampling.LANCZOS)
-img_2k.save(output_path, quality=95)
+# Calculate new size maintaining aspect ratio, fit within 2560×1440
+img.thumbnail((2560, 1440), Image.Resampling.LANCZOS)
+img.save(output_path, quality=95)
 
 size_mb = __import__('os').path.getsize(output_path) / 1024 / 1024
-print(f"✅ 2K (2560×1440): {size_mb:.1f} MB")
+print(f"✅ 2K ({img.size[0]}×{img.size[1]}): {size_mb:.1f} MB")
 PYTHON_SCRIPT $TEMP_4X "$OUTPUT"
 
 # Cleanup

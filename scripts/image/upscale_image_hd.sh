@@ -24,7 +24,7 @@ if [ ! -f "$INPUT" ]; then
     exit 1
 fi
 
-echo "🖼️  Upscaling image to HD (1920×1080)..."
+echo "🖼️  Upscaling image to HD (max 1920×1080, aspect ratio preserved)..."
 echo "Input:  $INPUT"
 echo "Output: $OUTPUT"
 echo ""
@@ -48,11 +48,12 @@ temp_path = sys.argv[1]
 output_path = sys.argv[2]
 
 img = Image.open(temp_path)
-img_hd = img.resize((1920, 1080), Image.Resampling.LANCZOS)
-img_hd.save(output_path, quality=95)
+# Calculate new size maintaining aspect ratio, fit within 1920×1080
+img.thumbnail((1920, 1080), Image.Resampling.LANCZOS)
+img.save(output_path, quality=95)
 
 size_mb = __import__('os').path.getsize(output_path) / 1024 / 1024
-print(f"✅ HD (1920×1080): {size_mb:.1f} MB")
+print(f"✅ HD ({img.size[0]}×{img.size[1]}): {size_mb:.1f} MB")
 PYTHON_SCRIPT $TEMP_4X "$OUTPUT"
 
 # Cleanup
