@@ -33,7 +33,7 @@ echo ""
 
 # Step 1: Upscale to 1080p with AI
 echo "Step 1/2: AI upscaling to 1080p..."
-python3 upscale_video.py "$INPUT" \
+python3 ../upscale_video.py "$INPUT" \
     --device mps \
     --tile 256 \
     --denoise-strength 0.5 \

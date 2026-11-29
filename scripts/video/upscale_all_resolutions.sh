@@ -40,7 +40,7 @@ echo "════════════════════════�
 echo "STEP 1/4: Creating 1080p Master (AI)"
 echo "════════════════════════════════════════"
 MASTER_1080P="upscaled_videos/hd/${PREFIX}_master_1080p.mp4"
-python3 upscale_video.py "$INPUT" \
+python3 ../upscale_video.py "$INPUT" \
     --device mps \
     --tile 256 \
     --denoise-strength 0.5 \

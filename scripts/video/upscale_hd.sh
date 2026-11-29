@@ -29,7 +29,7 @@ echo "Input:  $INPUT"
 echo "Output: $OUTPUT"
 echo ""
 
-python3 upscale_video.py "$INPUT" \
+python3 ../upscale_video.py "$INPUT" \
     --device mps \
     --tile 256 \
     --denoise-strength 0.5 \

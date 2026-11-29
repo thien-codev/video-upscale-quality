@@ -1,6 +1,6 @@
 #!/bin/bash
-# Upscale image to 4x with Fast settings
-# Usage: ./upscale_image_fast.sh input.jpg [output.png]
+# Upscale image to 4x with High Quality settings
+# Usage: ./upscale_image_hq.sh input.jpg [output.png]
 
 set -e
 
@@ -9,13 +9,13 @@ if [ $# -lt 1 ]; then
     echo ""
     echo "Examples:"
     echo "  $0 photo.jpg"
-    echo "  $0 photo.jpg photo_4x_fast.png"
+    echo "  $0 photo.jpg photo_4x_hq.png"
     exit 1
 fi
 
 INPUT="$1"
 OUTPUT_DIR="upscaled_images/4x"
-OUTPUT="${2:-$OUTPUT_DIR/${INPUT%.*}_4x_fast.png}"
+OUTPUT="${2:-$OUTPUT_DIR/${INPUT%.*}_4x_hq.png}"
 
 mkdir -p "$OUTPUT_DIR"
 
@@ -24,14 +24,14 @@ if [ ! -f "$INPUT" ]; then
     exit 1
 fi
 
-echo "🖼️  Upscaling image (Fast)..."
+echo "🖼️  Upscaling image (High Quality)..."
 echo "Input:  $INPUT"
 echo "Output: $OUTPUT"
 echo ""
 
-python3 upscale_image.py "$INPUT" \
-    --tile 128 \
-    --denoise-strength 0.7 \
+python3 ../upscale_image.py "$INPUT" \
+    --tile 512 \
+    --denoise-strength 0.3 \
     -o "$OUTPUT"
 
 echo ""

@@ -32,7 +32,7 @@ echo "1080p Master:   $OUTPUT_1080P"
 echo "4K Delivery:    $OUTPUT_4K"
 echo ""
 
-python3 upscale_video.py "$INPUT" \
+python3 ../upscale_video.py "$INPUT" \
     --device mps \
     --tile 256 \
     --denoise-strength 0.5 \
