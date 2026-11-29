@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+venv*/
+.venv/
+.env
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDEs
+.idea/
+.vscode/
+
+# Model weights (large; downloaded by the user)
+*.pth
+*.pb
+weights/
+!models/.gitkeep
+
+# Videos (inputs and rendered outputs)
+*.mp4
+*.mkv
+*.mov
+*.avi
+
+# Temporary files
+*.tmp
