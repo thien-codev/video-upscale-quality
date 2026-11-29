@@ -15,7 +15,7 @@ if [ $# -lt 1 ]; then
 fi
 
 INPUT="$1"
-OUTPUT_DIR="upscaled_videos/2k"
+OUTPUT_DIR="upscaled_videos"
 OUTPUT="${2:-$OUTPUT_DIR/${INPUT%.*}_2k.mp4}"
 TEMP_1080P="/tmp/temp_1080p_$$.mp4"
 

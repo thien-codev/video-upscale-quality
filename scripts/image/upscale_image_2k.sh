@@ -14,7 +14,7 @@ if [ $# -lt 1 ]; then
 fi
 
 INPUT="$1"
-OUTPUT_DIR="upscaled_images/2k"
+OUTPUT_DIR="upscaled_images"
 OUTPUT="${2:-$OUTPUT_DIR/${INPUT%.*}_2k_2560x1440.png}"
 
 mkdir -p "$OUTPUT_DIR"

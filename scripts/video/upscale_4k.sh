@@ -14,17 +14,16 @@ if [ $# -lt 1 ]; then
 fi
 
 INPUT="$1"
-OUTPUT_DIR_1080P="upscaled_videos/hd"
-OUTPUT_DIR_4K="upscaled_videos/4k"
-OUTPUT_1080P="${2:-$OUTPUT_DIR_1080P/${INPUT%.*}_1080p.mp4}"
-OUTPUT_4K="${3:-$OUTPUT_DIR_4K/${INPUT%.*}_4k.mp4}"
+OUTPUT_DIR="upscaled_videos"
+OUTPUT_1080P="${2:-$OUTPUT_DIR/${INPUT%.*}_1080p.mp4}"
+OUTPUT_4K="${3:-$OUTPUT_DIR/${INPUT%.*}_4k.mp4}"
 
 if [ ! -f "$INPUT" ]; then
     echo "Error: Input file not found: $INPUT"
     exit 1
 fi
 
-mkdir -p "$OUTPUT_DIR_1080P" "$OUTPUT_DIR_4K"
+mkdir -p "$OUTPUT_DIR"
 
 echo "🎬 Upscaling to 4K..."
 echo "Input:          $INPUT"
