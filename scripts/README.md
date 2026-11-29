@@ -14,9 +14,13 @@ scripts/
 │   └── upscale_video.py           (core logic)
 │
 └── 🖼️  image/          ← Image upscaling scripts
-    ├── upscale_image_hq.sh   (high quality, 4x)
-    ├── upscale_image_fast.sh (fast mode, 4x)
-    └── upscale_image.py      (core logic)
+    ├── upscale_image_hd.sh           (1920×1080)
+    ├── upscale_image_2k.sh           (2560×1440)
+    ├── upscale_image_4k.sh           (3840×2160)
+    ├── upscale_image_all_resolutions.sh (all 3 resolutions)
+    ├── upscale_image_hq.sh           (4x high quality)
+    ├── upscale_image_fast.sh         (4x fast mode)
+    └── upscale_image.py              (core logic)
 ```
 
 ## Usage
@@ -31,12 +35,22 @@ scripts/
 ./scripts/video/upscale_all_resolutions.sh video.mp4
 ```
 
-### Image Upscaling
+### Image Upscaling (Resolution Targets)
 
 ```bash
 # From project root:
-./scripts/image/upscale_image_hq.sh photo.jpg
-./scripts/image/upscale_image_fast.sh photo.jpg
+./scripts/image/upscale_image_hd.sh photo.jpg    # → 1920×1080
+./scripts/image/upscale_image_2k.sh photo.jpg    # → 2560×1440
+./scripts/image/upscale_image_4k.sh photo.jpg    # → 3840×2160
+./scripts/image/upscale_image_all_resolutions.sh photo.jpg  # → all 3
+```
+
+### Image Upscaling (Quality Presets)
+
+```bash
+# From project root:
+./scripts/image/upscale_image_hq.sh photo.jpg    # High quality (4x)
+./scripts/image/upscale_image_fast.sh photo.jpg  # Fast mode (4x)
 
 # Or with Python directly:
 source .venv/bin/activate
@@ -54,7 +68,16 @@ python3 scripts/image/upscale_image.py photo.jpg
 | `upscale_4k.sh` | 3840×2160 | Varies | Professional |
 | `upscale_all_resolutions.sh` | All 4 | Variable | Complete pipeline |
 
-### Image Scripts
+### Image Scripts - Resolution Targets
+
+| Script | Output | Quality | Use Case |
+|--------|--------|---------|----------|
+| `upscale_image_hd.sh` | 1920×1080 | High | Full HD displays |
+| `upscale_image_2k.sh` | 2560×1440 | High | Premium displays |
+| `upscale_image_4k.sh` | 3840×2160 | High | 4K displays, print |
+| `upscale_image_all_resolutions.sh` | All 3 | High | Multi-format delivery |
+
+### Image Scripts - Quality Presets
 
 | Script | Scale | Quality | Use Case |
 |--------|-------|---------|----------|
