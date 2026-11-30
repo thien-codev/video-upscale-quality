@@ -1,0 +1,35 @@
+"""Celery configuration and task definitions."""
+
+from celery import Celery
+
+from config import get_settings
+
+settings = get_settings()
+
+# Create Celery app
+celery_app = Celery(
+    "upscale",
+    broker=settings.celery_broker_url,
+    backend=settings.celery_result_backend_url,
+)
+
+# Configuration
+celery_app.conf.update(
+    task_serializer="json",
+    accept_content=["json"],
+    result_serializer="json",
+    timezone="UTC",
+    enable_utc=True,
+    task_track_started=True,
+    task_time_limit=settings.job_timeout_seconds,
+    task_soft_time_limit=settings.job_timeout_seconds - 60,  # Give 60s to cleanup
+    worker_prefetch_multiplier=1,  # Process one task at a time
+    worker_max_tasks_per_child=1000,
+    result_expires=3600,  # Expire results after 1 hour
+)
+
+
+@celery_app.task(bind=True)
+def debug_task(self):
+    """Debug task for testing Celery."""
+    print(f"Request: {self.request!r}")

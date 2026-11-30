@@ -1,0 +1,209 @@
+"""Pydantic schemas for request/response validation."""
+
+from datetime import datetime
+from uuid import UUID
+from typing import Optional, Any
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+
+# ============================================================================
+# Authentication Schemas
+# ============================================================================
+
+class UserRegisterRequest(BaseModel):
+    """User registration request."""
+
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=255)
+    username: Optional[str] = Field(None, min_length=3, max_length=255)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        """Validate password strength."""
+        if not any(c.isupper() for c in v):
+            raise ValueError("Password must contain at least one uppercase letter")
+        if not any(c.isdigit() for c in v):
+            raise ValueError("Password must contain at least one digit")
+        return v
+
+
+class UserLoginRequest(BaseModel):
+    """User login request."""
+
+    email: EmailStr
+    password: str
+
+
+class TokenResponse(BaseModel):
+    """Authentication token response."""
+
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int  # seconds
+
+
+class UserResponse(BaseModel):
+    """User profile response."""
+
+    id: UUID
+    email: str
+    username: Optional[str]
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+
+
+# ============================================================================
+# Processing Job Schemas
+# ============================================================================
+
+class EnhancementConfig(BaseModel):
+    """Enhancement configuration options."""
+
+    scale_factor: int = Field(ge=2, le=8)  # 2x, 4x, 8x
+    denoise_strength: Optional[float] = Field(0.5, ge=0.0, le=1.0)
+    tile_size: Optional[int] = Field(256)
+
+    # Enhancements
+    denoise_enabled: bool = False
+    face_enhance_enabled: bool = False
+    restoration_enabled: bool = False
+
+    # Video specific
+    preserve_audio: bool = True
+    output_format: Optional[str] = None  # 'mp4', 'mov', 'webm'
+
+
+class CreateJobRequest(BaseModel):
+    """Create processing job request."""
+
+    media_id: UUID
+    enhancement_config: EnhancementConfig
+
+
+class ProcessingJobResponse(BaseModel):
+    """Processing job response."""
+
+    id: UUID
+    status: str  # 'pending', 'queued', 'processing', 'completed', 'failed'
+    job_type: str  # 'image_upscale', 'video_upscale'
+    input_filename: str
+    input_file_type: str  # 'image' or 'video'
+    output_file_path: Optional[str]  # Path available when completed
+    progress_percentage: int
+    credits_reserved: float
+    credits_consumed: float
+    estimated_remaining_seconds: Optional[int]
+    error_message: Optional[str]
+    created_at: datetime
+    started_at: Optional[datetime]
+    completed_at: Optional[datetime]
+
+    class Config:
+        from_attributes = True
+
+
+# ============================================================================
+# Billing & Credits Schemas
+# ============================================================================
+
+class CreditWalletResponse(BaseModel):
+    """Credit wallet response."""
+
+    subscription_credits: float
+    purchased_credits: float
+    total_credits: float
+
+
+class CreditTransaction(BaseModel):
+    """Credit transaction response."""
+
+    id: UUID
+    transaction_type: str
+    credit_amount: float
+    balance_before: float
+    balance_after: float
+    description: Optional[str]
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class PricingPlanResponse(BaseModel):
+    """Pricing plan response."""
+
+    id: UUID
+    name: str
+    monthly_price: float
+    annual_price: float
+    monthly_credits: int
+    max_image_resolution: str
+    max_video_resolution: str
+    concurrent_jobs: int
+    batch_size_limit: int
+    features: dict
+
+    class Config:
+        from_attributes = True
+
+
+class SubscriptionResponse(BaseModel):
+    """Subscription response."""
+
+    id: UUID
+    plan_id: str
+    status: str
+    billing_cycle: str
+    current_period_start: datetime
+    current_period_end: datetime
+
+    class Config:
+        from_attributes = True
+
+
+# ============================================================================
+# Dashboard Schemas
+# ============================================================================
+
+class DashboardStatsResponse(BaseModel):
+    """Dashboard statistics."""
+
+    total_processed_images: int
+    total_processed_videos: int
+    total_processing_time_seconds: float
+    current_subscription: SubscriptionResponse
+    credit_wallet: CreditWalletResponse
+    recent_jobs: list[ProcessingJobResponse]
+
+
+class HealthCheckResponse(BaseModel):
+    """API health check response."""
+
+    status: str
+    version: str
+    database: str
+    redis: str
+
+
+# ============================================================================
+# Error Schemas
+# ============================================================================
+
+class ErrorResponse(BaseModel):
+    """Error response."""
+
+    detail: str
+    error_code: Optional[str] = None
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+
+
+class ValidationErrorResponse(BaseModel):
+    """Validation error response."""
+
+    detail: list[dict[str, Any]]
+    timestamp: datetime = Field(default_factory=datetime.utcnow)

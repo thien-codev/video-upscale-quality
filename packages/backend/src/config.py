@@ -1,0 +1,74 @@
+"""Application configuration."""
+
+from functools import lru_cache
+from typing import Optional
+
+from pydantic_settings import BaseSettings
+
+
+class Settings(BaseSettings):
+    """Application settings from environment variables."""
+
+    # App
+    app_name: str = "Upscale API"
+    app_version: str = "0.1.0"
+    debug: bool = False
+    environment: str = "development"
+
+    # Server
+    host: str = "0.0.0.0"
+    port: int = 5000
+    workers: int = 1
+
+    # Database
+    database_url: str = "postgresql://upscale:password@localhost:5432/upscale"
+    database_pool_size: int = 10
+    database_max_overflow: int = 20
+
+    # Redis
+    redis_url: str = "redis://localhost:6379/0"
+
+    # JWT
+    jwt_secret: str = "your-secret-key-change-in-production"
+    jwt_algorithm: str = "HS256"
+    jwt_expiry_hours: int = 24
+
+    # CORS
+    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
+    cors_credentials: bool = True
+    cors_methods: list[str] = ["*"]
+    cors_headers: list[str] = ["*"]
+
+    # File Upload & Storage
+    max_file_size_mb: int = 5000  # 5GB
+    temp_dir: str = "/tmp/upscale/jobs"  # Temporary storage for jobs
+    allowed_image_formats: list[str] = ["jpg", "jpeg", "png", "webp", "bmp"]
+    allowed_video_formats: list[str] = ["mp4", "mov", "mkv", "webm"]
+    file_retention_hours: int = 24  # Auto-delete files after 24 hours
+
+    # Processing
+    upscale_script_dir: str = "scripts"
+    max_concurrent_jobs: int = 5
+    job_timeout_seconds: int = 3600  # 1 hour
+
+    # Celery
+    celery_broker_url: str = "redis://localhost:6379/1"
+    celery_result_backend_url: str = "redis://localhost:6379/2"
+
+    # Stripe (optional, for phase 4)
+    stripe_api_key: Optional[str] = None
+    stripe_webhook_secret: Optional[str] = None
+
+    # Logging
+    log_level: str = "INFO"
+    log_format: str = "json"
+
+    class Config:
+        env_file = ".env"
+        case_sensitive = False
+
+
+@lru_cache()
+def get_settings() -> Settings:
+    """Get cached settings instance."""
+    return Settings()

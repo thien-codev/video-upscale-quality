@@ -1,0 +1,22 @@
+{
+  "name": "upscale-system",
+  "version": "1.0.0",
+  "description": "Upscale Video 4K - Multi-platform system (Web, PWA, Mobile)",
+  "private": true,
+  "scripts": {
+    "dev": "docker-compose up -d && docker-compose logs -f",
+    "dev:detached": "docker-compose up -d",
+    "stop": "docker-compose down",
+    "stop:clean": "docker-compose down -v",
+    "logs": "docker-compose logs -f",
+    "logs:api": "docker-compose logs -f api",
+    "logs:frontend": "docker-compose logs -f frontend",
+    "logs:worker": "docker-compose logs -f worker",
+    "logs:db": "docker-compose logs -f db",
+    "build": "docker-compose build",
+    "ps": "docker-compose ps"
+  },
+  "workspaces": [
+    "packages/*"
+  ]
+}
