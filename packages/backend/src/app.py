@@ -2,16 +2,15 @@
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.gzip import GZIPMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 import logging
 
-from config import get_settings
-from db import init_db
+from .config import get_settings
+from .db import init_db
 
 settings = get_settings()
 
 # Setup logging
-logging.basicConfig(level=settings.log_level)
 logger = logging.getLogger(__name__)
 
 
@@ -40,7 +39,7 @@ def create_app() -> FastAPI:
     )
 
     # Middleware: Gzip compression
-    app.add_middleware(GZIPMiddleware, minimum_size=1000)
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
 
     # Health check endpoint
     @app.get("/health")
@@ -48,11 +47,10 @@ def create_app() -> FastAPI:
         """Health check endpoint."""
         return {"status": "ok", "version": settings.app_version}
 
-    # Import and include routers (we'll create these next)
-    from routes import auth, media, jobs, billing, users
+    # Import and include routers
+    from .routes import auth, jobs, billing, users
 
     app.include_router(auth.router, prefix="/api/v1", tags=["auth"])
-    app.include_router(media.router, prefix="/api/v1", tags=["media"])
     app.include_router(jobs.router, prefix="/api/v1", tags=["jobs"])
     app.include_router(billing.router, prefix="/api/v1", tags=["billing"])
     app.include_router(users.router, prefix="/api/v1", tags=["users"])

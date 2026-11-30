@@ -5,11 +5,11 @@ from pathlib import Path
 from datetime import datetime
 from uuid import UUID
 
-from celery_app import celery_app
-from db import SessionLocal
-from models import ProcessingJob, JobEvent
-from config import get_settings
-from processors.local import LocalImageUpscaler, LocalVideoUpscaler
+from .celery_app import celery_app
+from .db import SessionLocal
+from .models import ProcessingJob, JobEvent
+from .config import get_settings
+from .processors.local import LocalImageUpscaler, LocalVideoUpscaler
 
 logger = logging.getLogger(__name__)
 settings = get_settings()

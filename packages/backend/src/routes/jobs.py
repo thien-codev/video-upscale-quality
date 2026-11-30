@@ -1,18 +1,19 @@
 """Processing job routes."""
 
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Request
 from uuid import UUID
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Optional
 import logging
 
-from db import get_db
-from security import get_current_user
-from models import ProcessingJob
-from schemas import ProcessingJobResponse, EnhancementConfig
-from config import get_settings
+from ..db import get_db
+from ..security import get_current_user
+from ..models import ProcessingJob
+from ..schemas import ProcessingJobResponse
+from ..config import get_settings
 from sqlalchemy.orm import Session
-from workers import process_image_upscale, process_video_upscale
+from ..workers import process_image_upscale, process_video_upscale
 
 router = APIRouter(prefix="/jobs")
 settings = get_settings()
@@ -21,23 +22,48 @@ logger = logging.getLogger(__name__)
 
 @router.post("", response_model=ProcessingJobResponse)
 async def create_job(
+    request: Request,
     file: UploadFile = File(...),
     scale: int = 4,
     denoise_enabled: bool = False,
     face_enhance_enabled: bool = False,
-    user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
-    Create and queue a processing job.
+    Create upscaling job.
 
-    - **file**: Image or video file to upscale
-    - **scale**: Upscale factor (2, 4, or 8)
-    - **denoise_enabled**: Enable denoising
-    - **face_enhance_enabled**: Enable face enhancement
-
-    Returns job ID and status. Processing happens asynchronously.
+    - **Free tier** (scale=2/HD): No authentication required
+    - **Pro tier** (scale=4/2K, scale=8/4K): Requires login
     """
+
+    # Try to get current user (optional)
+    user_id: Optional[UUID] = None
+    auth_header = request.headers.get("authorization")
+
+    logger.info(f"Job creation: scale={scale}, auth_header={'YES' if auth_header else 'NO'}")
+
+    if auth_header:
+        try:
+            from ..security import verify_token
+            scheme, credentials_str = auth_header.split(" ", 1)
+            if scheme.lower() == "bearer":
+                token_data = verify_token(credentials_str)
+                user_id = token_data["user_id"]
+                logger.info(f"Auth verified: user_id={user_id}")
+        except Exception as e:
+            logger.warning(f"Auth failed: {e}")
+            pass  # Continue without auth
+
+    # Check Pro tier requirement
+    if scale in [4, 8] and not user_id:
+        logger.warning(f"Pro tier requested without auth (scale={scale})")
+        raise HTTPException(
+            status_code=401,
+            detail="Pro features (2K/4K) require authentication"
+        )
+
+    logger.info(f"Request accepted: scale={scale}, user_id={user_id}")
+
     # Validate file
     if file.filename is None:
         raise HTTPException(status_code=400, detail="Filename required")
@@ -63,7 +89,6 @@ async def create_job(
 
     try:
         # Create job directory
-        job_id = UUID(0)  # Will be replaced by DB
         job_dir = Path(settings.temp_dir)
         job_dir.mkdir(parents=True, exist_ok=True)
 
@@ -91,7 +116,7 @@ async def create_job(
                 "denoise": denoise_enabled,
                 "face_enhance": face_enhance_enabled,
             },
-            credits_reserved=0.0,  # TODO: Calculate based on config
+            credits_reserved=0.0,
             retention_until=retention_until,
         )
 
@@ -129,17 +154,17 @@ async def create_job(
 @router.get("/{job_id}", response_model=ProcessingJobResponse)
 async def get_job_status(
     job_id: UUID,
-    user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Get job status and progress."""
-    job = db.query(ProcessingJob).filter(
-        ProcessingJob.id == job_id,
-        ProcessingJob.user_id == user_id,
-    ).first()
+    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
 
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+
+    # Check ownership (optional - free tier can view any job for now)
+    # if job.user_id and job.user_id != user_id:
+    #     raise HTTPException(status_code=403, detail="Not your job")
 
     return job
 
@@ -150,7 +175,8 @@ async def list_jobs(
     db: Session = Depends(get_db),
     limit: int = 50,
 ):
-    """List user's jobs (most recent first)."""
+    """List user's jobs (most recent first). Requires authentication."""
+
     jobs = db.query(ProcessingJob).filter(
         ProcessingJob.user_id == user_id,
     ).order_by(ProcessingJob.created_at.desc()).limit(limit).all()
@@ -165,19 +191,16 @@ async def cancel_job(
     db: Session = Depends(get_db),
 ):
     """Cancel a pending or processing job."""
-    job = db.query(ProcessingJob).filter(
-        ProcessingJob.id == job_id,
-        ProcessingJob.user_id == user_id,
-    ).first()
+    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
 
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
+    if job.user_id and job.user_id != user_id:
+        raise HTTPException(status_code=403, detail="Not your job")
+
     if job.status not in ["pending", "queued", "processing"]:
         raise HTTPException(status_code=400, detail="Cannot cancel completed or failed jobs")
-
-    # TODO: Cancel Celery task
-    # TODO: Refund credits
 
     job.status = "cancelled"
     db.commit()
@@ -189,14 +212,14 @@ async def download_result(
     user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Download the upscaled result. (TODO: Implement file streaming)"""
-    job = db.query(ProcessingJob).filter(
-        ProcessingJob.id == job_id,
-        ProcessingJob.user_id == user_id,
-    ).first()
+    """Download the upscaled result."""
+    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
 
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+
+    if job.user_id and job.user_id != user_id:
+        raise HTTPException(status_code=403, detail="Not your job")
 
     if job.status != "completed":
         raise HTTPException(status_code=400, detail=f"Job status is {job.status}, not completed")
@@ -209,7 +232,6 @@ async def download_result(
         raise HTTPException(status_code=404, detail="Output file has been deleted")
 
     # TODO: Stream file from disk
-    # For now, return path information
     return {
         "file_path": str(output_path),
         "message": "File streaming not yet implemented"

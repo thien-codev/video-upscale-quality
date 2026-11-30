@@ -7,9 +7,10 @@ from uuid import UUID
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthCredentials
+from fastapi.security import HTTPBearer
+from starlette.authentication import AuthCredentials
 
-from config import get_settings
+from .config import get_settings
 
 settings = get_settings()
 

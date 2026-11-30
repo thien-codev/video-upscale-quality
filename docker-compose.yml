@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # PostgreSQL Database
   db:
@@ -43,7 +41,7 @@ services:
       dockerfile: Dockerfile
     container_name: upscale-api
     ports:
-      - "5000:5000"
+      - "5001:5000"
     environment:
       NODE_ENV: development
       PORT: 5000
@@ -64,26 +62,27 @@ services:
     networks:
       - upscale
 
-  # Frontend Web App
-  frontend:
-    build:
-      context: ./packages/frontend
-      dockerfile: Dockerfile
-      target: builder
-    container_name: upscale-frontend
-    ports:
-      - "5173:5173"
-    environment:
-      VITE_API_URL: http://localhost:5000/api
-      VITE_ENV: development
-    volumes:
-      - ./packages/frontend/src:/app/src
-      - ./packages/frontend/index.html:/app/index.html
-      - ./packages/frontend/vite.config.ts:/app/vite.config.ts
-      - frontend_node_modules:/app/node_modules
-    command: npm run dev
-    networks:
-      - upscale
+  # Frontend Web App (disabled for backend-only testing)
+  # Uncomment after frontend setup is complete
+  # frontend:
+  #   build:
+  #     context: ./packages/frontend
+  #     dockerfile: Dockerfile
+  #     target: builder
+  #   container_name: upscale-frontend
+  #   ports:
+  #     - "5173:5173"
+  #   environment:
+  #     VITE_API_URL: http://localhost:5000/api
+  #     VITE_ENV: development
+  #   volumes:
+  #     - ./packages/frontend/src:/app/src
+  #     - ./packages/frontend/index.html:/app/index.html
+  #     - ./packages/frontend/vite.config.ts:/app/vite.config.ts
+  #     - frontend_node_modules:/app/node_modules
+  #   command: npm run dev
+  #   networks:
+  #     - upscale
 
   # Python Upscale Worker (Optional - integrate with existing Python setup)
   # worker:

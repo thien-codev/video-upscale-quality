@@ -6,10 +6,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from db import get_db
-from models import User
-from schemas import UserRegisterRequest, UserLoginRequest, TokenResponse, UserResponse
-from security import hash_password, verify_password, create_access_token, get_current_user
+from ..db import get_db
+from ..models import User
+from ..schemas import UserRegisterRequest, UserLoginRequest, TokenResponse, UserResponse
+from ..security import hash_password, verify_password, create_access_token, get_current_user
 
 router = APIRouter(prefix="/auth")
 

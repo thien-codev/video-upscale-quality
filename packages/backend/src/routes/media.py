@@ -3,8 +3,8 @@
 from fastapi import APIRouter, Depends
 from uuid import UUID
 
-from db import get_db
-from security import get_current_user
+from ..db import get_db
+from ..security import get_current_user
 
 router = APIRouter(prefix="/media")
 

@@ -8,10 +8,10 @@ from pathlib import Path
 from celery import shared_task
 from sqlalchemy.orm import Session
 
-from celery_app import celery_app
-from config import get_settings
-from db import SessionLocal
-from models import ProcessingJob
+from .celery_app import celery_app
+from .config import get_settings
+from .db import SessionLocal
+from .models import ProcessingJob
 
 settings = get_settings()
 
