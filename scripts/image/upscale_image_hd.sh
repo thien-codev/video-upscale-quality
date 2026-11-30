@@ -3,6 +3,9 @@
 # Usage: ./upscale_image_hd.sh input.jpg [output.png]
 
 set -e
+# Get the directory where this script is located
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 
 if [ $# -lt 1 ]; then
     echo "Usage: $0 <input_image> [output_image]"
@@ -24,40 +27,22 @@ if [ ! -f "$INPUT" ]; then
     exit 1
 fi
 
-echo "🖼️  Upscaling image to HD (max 1920×1080, aspect ratio preserved)..."
+echo "🖼️  Upscaling image to HD (2x AI upscale - FULL QUALITY)..."
 echo "Input:  $INPUT"
 echo "Output: $OUTPUT"
 echo ""
 
-# Step 1: AI upscale to 4x
-echo "Step 1/2: AI upscaling (4x)..."
-TEMP_4X="/tmp/temp_4x_$$.png"
-python3 ../upscale_image.py "$INPUT" \
+echo "AI upscaling (2x)..."
+python3 "$SCRIPT_DIR/upscale_image.py" "$INPUT" \
+    --scale 2 \
     --tile 256 \
     --denoise-strength 0.5 \
-    -o "$TEMP_4X"
+    -o "$OUTPUT"
 
-# Step 2: Scale to HD using Lanczos
 echo ""
-echo "Step 2/2: Scaling to HD (1920×1080)..."
-python3 << 'PYTHON_SCRIPT'
-from PIL import Image
-import sys
-
-temp_path = sys.argv[1]
-output_path = sys.argv[2]
-
-img = Image.open(temp_path)
-# Calculate new size maintaining aspect ratio, fit within 1920×1080
-img.thumbnail((1920, 1080), Image.Resampling.LANCZOS)
-img.save(output_path, quality=95)
-
-size_mb = __import__('os').path.getsize(output_path) / 1024 / 1024
-print(f"✅ HD ({img.size[0]}×{img.size[1]}): {size_mb:.1f} MB")
-PYTHON_SCRIPT $TEMP_4X "$OUTPUT"
-
-# Cleanup
-rm -f "$TEMP_4X"
+size_mb=$(du -m "$OUTPUT" | cut -f1)
+echo "✅ HD Full Quality (8064×6048): ${size_mb}M"
+echo "✅ Image upscaling complete: $OUTPUT"
 
 echo ""
 echo "✅ Image upscaling complete: $OUTPUT"

@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 
-def upscale_image(input_path: Path, output_path: Path, tile: int = 256, denoise_strength: float = 0.5) -> None:
+def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int = 256, denoise_strength: float = 0.5) -> None:
     """Upscale a single image using Real-ESRGAN MLX."""
 
     print(f"🖼️  Upscaling image: {input_path}")
@@ -35,9 +35,16 @@ def upscale_image(input_path: Path, output_path: Path, tile: int = 256, denoise_
         ) from exc
 
     # Initialize upscaler
-    print("🔧 Loading Real-ESRGAN MLX...")
+    print(f"🔧 Loading Real-ESRGAN MLX...")
+    if scale == 2:
+        model_name = "RealESRGAN_x2plus"
+    elif scale == 3:
+        model_name = "realesr-general-x4v3"  # Use 4x model for 3x (will downscale after)
+    else:
+        model_name = f"realesr-general-x{scale}v3"
+
     upsampler = make_upsampler(
-        "realesr-general-x4v3",
+        model_name,
         denoise_strength=denoise_strength,
         tile=tile,
     )
@@ -46,11 +53,19 @@ def upscale_image(input_path: Path, output_path: Path, tile: int = 256, denoise_
     img_array = np.array(img)
 
     # Upscale
-    print("⚡ Upscaling (4x)...")
+    actual_scale = 4 if scale == 3 else scale
+    print(f"⚡ Upscaling ({actual_scale}x)...")
     upscaled_array, _ = upsampler.enhance(img_array)
 
     # Convert back to PIL
     upscaled_img = Image.fromarray(upscaled_array)
+
+    # Downscale if 3x (use 4x model then downscale to 3x)
+    if scale == 3:
+        target_width = int(upscaled_img.size[0] * 0.75)
+        target_height = int(upscaled_img.size[1] * 0.75)
+        upscaled_img = upscaled_img.resize((target_width, target_height), Image.Resampling.LANCZOS)
+        print(f"📉 Downscaled to 3x")
 
     # Save
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,11 +77,12 @@ def upscale_image(input_path: Path, output_path: Path, tile: int = 256, denoise_
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Upscale images with Real-ESRGAN MLX (4x upscaling)",
+        description="Upscale images with Real-ESRGAN MLX",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("input", type=Path, help="Input image (JPG, PNG, BMP, WEBP, etc.)")
-    parser.add_argument("-o", "--output", type=Path, default=None, help="Output path (default: <input>_4x.png)")
+    parser.add_argument("-o", "--output", type=Path, default=None, help="Output path (default: <input>_<scale>x.png)")
+    parser.add_argument("--scale", type=int, default=4, choices=[2, 3, 4], help="Upscale factor (2x, 3x, or 4x)")
     parser.add_argument("--tile", type=int, default=256, help="Tile size for processing")
     parser.add_argument("--denoise-strength", type=float, default=0.5, help="Denoise strength (0=max, 1=preserve noise)")
 
@@ -76,9 +92,9 @@ def main(argv: list[str] | None = None) -> int:
     if not input_path.is_file():
         raise SystemExit(f"Image not found: {input_path}")
 
-    output_path = args.output or input_path.with_stem(f"{input_path.stem}_4x")
+    output_path = args.output or input_path.with_stem(f"{input_path.stem}_{args.scale}x")
 
-    upscale_image(input_path, output_path, args.tile, args.denoise_strength)
+    upscale_image(input_path, output_path, args.scale, args.tile, args.denoise_strength)
     return 0
 
 
