@@ -4,16 +4,19 @@ from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status
 from uuid import UUID
 from datetime import datetime, timedelta
 from pathlib import Path
+import logging
 
 from db import get_db
 from security import get_current_user
 from models import ProcessingJob
-from schemas import ProcessingJobResponse, CreateJobRequest, EnhancementConfig
+from schemas import ProcessingJobResponse, EnhancementConfig
 from config import get_settings
 from sqlalchemy.orm import Session
+from workers import process_image_upscale, process_video_upscale
 
 router = APIRouter(prefix="/jobs")
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 @router.post("", response_model=ProcessingJobResponse)
@@ -96,8 +99,20 @@ async def create_job(
         db.commit()
         db.refresh(job)
 
-        # TODO: Queue to Celery
-        # celery_app.send_task('tasks.process_job', args=[str(job.id)])
+        # Queue to Celery worker
+        try:
+            if job_type == "image_upscale":
+                process_image_upscale.delay(str(job.id))
+            elif job_type == "video_upscale":
+                process_video_upscale.delay(str(job.id))
+
+            logger.info(f"Queued {job_type} job: {job.id}")
+        except Exception as e:
+            logger.error(f"Failed to queue job: {e}")
+            job.status = "failed"
+            job.error_message = "Failed to queue processing job"
+            db.commit()
+            raise HTTPException(status_code=500, detail="Failed to queue job")
 
         return job
 

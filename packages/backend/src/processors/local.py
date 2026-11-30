@@ -1,0 +1,324 @@
+"""Local AI processor implementations wrapping existing scripts."""
+
+import subprocess
+import time
+from pathlib import Path
+from typing import Optional, Callable, Dict, Any
+from PIL import Image
+import logging
+
+from .base import (
+    ImageUpscaleProvider,
+    VideoUpscaleProvider,
+    ImageUpscaleConfig,
+    VideoUpscaleConfig,
+    ProcessorInfo,
+    ProcessorCapabilities,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class LocalImageUpscaler(ImageUpscaleProvider):
+    """
+    Local image upscaler using Real-ESRGAN MLX.
+    Wraps scripts/image/upscale_image.py
+    """
+
+    def __init__(self, scripts_dir: Path = Path("scripts")):
+        """
+        Initialize image upscaler.
+
+        Args:
+            scripts_dir: Path to scripts directory containing upscale_image.py
+        """
+        self.scripts_dir = Path(scripts_dir)
+        self.script_path = self.scripts_dir / "image" / "upscale_image.py"
+
+        if not self.script_path.exists():
+            logger.warning(f"Image upscaler script not found: {self.script_path}")
+
+    def upscale(
+        self,
+        input_path: Path,
+        output_path: Path,
+        config: ImageUpscaleConfig,
+        progress_callback: Optional[Callable[[int], None]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Upscale an image using Real-ESRGAN MLX.
+
+        Returns progress updates and final result.
+        """
+        input_path = Path(input_path)
+        output_path = Path(output_path)
+
+        # Validate input file
+        if not input_path.exists():
+            return {
+                'success': False,
+                'error': f'Input file not found: {input_path}',
+                'output_path': None,
+            }
+
+        try:
+            # Get input image info
+            input_img = Image.open(input_path)
+            input_resolution = input_img.size  # (width, height)
+
+            # Publish initial progress
+            if progress_callback:
+                progress_callback(0)
+
+            # Prepare command
+            cmd = [
+                "python",
+                str(self.script_path),
+                str(input_path),
+                "-o", str(output_path),
+                "--scale", str(config.scale_factor),
+                "--tile", str(config.tile_size),
+                "--denoise-strength", str(config.denoise_strength),
+            ]
+
+            logger.info(f"Starting image upscaling: {' '.join(cmd)}")
+            start_time = time.time()
+
+            # Execute upscaler
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=600,  # 10 minutes
+            )
+
+            if result.returncode != 0:
+                error_msg = result.stderr or result.stdout or "Unknown error"
+                logger.error(f"Upscaling failed: {error_msg}")
+                return {
+                    'success': False,
+                    'error': error_msg,
+                    'output_path': None,
+                }
+
+            # Get output image info
+            if not output_path.exists():
+                return {
+                    'success': False,
+                    'error': 'Output file was not created',
+                    'output_path': None,
+                }
+
+            output_img = Image.open(output_path)
+            output_resolution = output_img.size
+            processing_time = time.time() - start_time
+
+            # Publish final progress
+            if progress_callback:
+                progress_callback(100)
+
+            logger.info(
+                f"Image upscaling completed: "
+                f"{input_resolution} → {output_resolution} "
+                f"in {processing_time:.1f}s"
+            )
+
+            return {
+                'success': True,
+                'output_path': str(output_path),
+                'input_resolution': input_resolution,
+                'output_resolution': output_resolution,
+                'processing_time_seconds': processing_time,
+                'error': None,
+            }
+
+        except subprocess.TimeoutExpired:
+            return {
+                'success': False,
+                'error': 'Processing timeout (exceeded 10 minutes)',
+                'output_path': None,
+            }
+        except Exception as e:
+            logger.exception("Image upscaling error")
+            return {
+                'success': False,
+                'error': str(e),
+                'output_path': None,
+            }
+
+    def get_capabilities(self) -> ProcessorInfo:
+        """Get image upscaler capabilities."""
+        return ProcessorInfo(
+            name="Local Real-ESRGAN MLX (Image)",
+            supported_operations=[
+                ProcessorCapabilities.UPSCALE,
+                ProcessorCapabilities.DENOISE,
+            ],
+            supported_scales=[2, 3, 4],
+            supported_formats={
+                'input': ['jpg', 'jpeg', 'png', 'webp', 'bmp'],
+                'output': ['png', 'jpg', 'webp'],
+            },
+            hardware_available=['cpu', 'mps', 'cuda'],
+            is_available=self.script_path.exists(),
+        )
+
+
+class LocalVideoUpscaler(VideoUpscaleProvider):
+    """
+    Local video upscaler using Real-ESRGAN MLX.
+    Wraps scripts/video/upscale_video.py
+    """
+
+    def __init__(self, scripts_dir: Path = Path("scripts")):
+        """
+        Initialize video upscaler.
+
+        Args:
+            scripts_dir: Path to scripts directory containing upscale_video.py
+        """
+        self.scripts_dir = Path(scripts_dir)
+        self.script_path = self.scripts_dir / "video" / "upscale_video.py"
+
+        if not self.script_path.exists():
+            logger.warning(f"Video upscaler script not found: {self.script_path}")
+
+    def upscale(
+        self,
+        input_path: Path,
+        output_1080p: Path,
+        output_4k: Optional[Path] = None,
+        config: VideoUpscaleConfig = None,
+        progress_callback: Optional[Callable[[int], None]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Upscale a video using Real-ESRGAN MLX.
+
+        Returns progress updates and final result.
+        """
+        if config is None:
+            config = VideoUpscaleConfig(scale_factor=4)
+
+        input_path = Path(input_path)
+        output_1080p = Path(output_1080p)
+
+        # Validate input file
+        if not input_path.exists():
+            return {
+                'success': False,
+                'error': f'Input file not found: {input_path}',
+                'output_1080p': None,
+                'output_4k': None,
+            }
+
+        try:
+            # Publish initial progress
+            if progress_callback:
+                progress_callback(0)
+
+            # Prepare command
+            cmd = [
+                "python",
+                str(self.script_path),
+                str(input_path),
+                "-o", str(output_1080p),
+            ]
+
+            # Add 4K output if specified
+            if output_4k:
+                cmd.extend(["--output-4k", str(output_4k)])
+            else:
+                cmd.append("--no-4k")
+
+            # Add denoise strength
+            if config.denoise_strength > 0:
+                # Note: The script doesn't expose denoise_strength as a CLI arg yet
+                # This is for future enhancement
+                pass
+
+            logger.info(f"Starting video upscaling: {' '.join(cmd[:3])}...")
+            start_time = time.time()
+
+            # Execute upscaler with progress monitoring
+            process = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+
+            # Monitor progress (parse from stdout if available)
+            # For now, just wait for completion
+            stdout, stderr = process.communicate(timeout=14400)  # 4 hours max
+
+            if process.returncode != 0:
+                error_msg = stderr or stdout or "Unknown error"
+                logger.error(f"Video upscaling failed: {error_msg}")
+                return {
+                    'success': False,
+                    'error': error_msg,
+                    'output_1080p': None,
+                    'output_4k': None,
+                }
+
+            # Verify output files
+            if not output_1080p.exists():
+                return {
+                    'success': False,
+                    'error': '1080p output file was not created',
+                    'output_1080p': None,
+                    'output_4k': None,
+                }
+
+            processing_time = time.time() - start_time
+
+            # Publish final progress
+            if progress_callback:
+                progress_callback(100)
+
+            logger.info(f"Video upscaling completed in {processing_time:.1f}s")
+
+            return {
+                'success': True,
+                'output_1080p': str(output_1080p),
+                'output_4k': str(output_4k) if output_4k and output_4k.exists() else None,
+                'input_resolution': None,  # Would need to probe video
+                'output_resolution': (1920, 1080),
+                'duration_seconds': None,  # Would need to probe video
+                'processing_time_seconds': processing_time,
+                'error': None,
+            }
+
+        except subprocess.TimeoutExpired:
+            process.kill()
+            return {
+                'success': False,
+                'error': 'Processing timeout (exceeded 4 hours)',
+                'output_1080p': None,
+                'output_4k': None,
+            }
+        except Exception as e:
+            logger.exception("Video upscaling error")
+            return {
+                'success': False,
+                'error': str(e),
+                'output_1080p': None,
+                'output_4k': None,
+            }
+
+    def get_capabilities(self) -> ProcessorInfo:
+        """Get video upscaler capabilities."""
+        return ProcessorInfo(
+            name="Local Real-ESRGAN MLX (Video)",
+            supported_operations=[
+                ProcessorCapabilities.UPSCALE,
+                ProcessorCapabilities.DENOISE,
+            ],
+            supported_scales=[2, 4],  # 2x and 4x for videos
+            supported_formats={
+                'input': ['mp4', 'mov', 'mkv', 'webm'],
+                'output': ['mp4', 'mov', 'webm'],
+            },
+            hardware_available=['cpu', 'mps', 'cuda'],
+            is_available=self.script_path.exists(),
+        )
