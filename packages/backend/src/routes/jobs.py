@@ -14,12 +14,45 @@ from ..security import get_current_user
 from ..models import ProcessingJob
 from ..schemas import ProcessingJobResponse
 from ..config import get_settings
+from ..utils import get_supported_scales as get_scales_for_type, get_target_resolution, get_resolution_suffix
 from sqlalchemy.orm import Session
 from ..workers import process_image_upscale, process_video_upscale
 
 router = APIRouter(prefix="/jobs")
 settings = get_settings()
 logger = logging.getLogger(__name__)
+
+
+@router.get("/supported-scales")
+async def get_supported_scales(file_type: str):
+    """Get supported upscaling scales for a file type.
+
+    Args:
+        file_type: "image" or "video"
+
+    Returns:
+        {"supported_scales": [2, 4], "options": [{scale: 2, label: "HD", resolution: "1280x720"}, ...]}
+    """
+    if file_type == "image":
+        scales = [2, 4]
+        options = [
+            {"scale": 2, "label": "HD", "resolution": "1280x720"},
+            {"scale": 4, "label": "2K", "resolution": "2560x1440"},
+        ]
+    elif file_type == "video":
+        scales = [2, 3, 4]
+        options = [
+            {"scale": 2, "label": "1080p", "resolution": "1920x1080"},
+            {"scale": 3, "label": "2K", "resolution": "2560x1440"},
+            {"scale": 4, "label": "4K", "resolution": "3840x2160"},
+        ]
+    else:
+        raise HTTPException(status_code=400, detail="file_type must be 'image' or 'video'")
+
+    return {
+        "supported_scales": scales,
+        "options": options,
+    }
 
 
 @router.post("", response_model=ProcessingJobResponse)
@@ -85,9 +118,15 @@ async def create_job(
             detail=f"Unsupported file format: {file_ext}"
         )
 
-    # Validate scale
-    if scale not in [2, 4, 8]:
-        raise HTTPException(status_code=400, detail="Scale must be 2, 4, or 8")
+    # Validate scale based on file type
+    if file_type == "video":
+        allowed_scales = [2, 3, 4]
+    else:
+        allowed_scales = [2, 4]
+
+    if scale not in allowed_scales:
+        detail = "Scale must be 2 (1080p), 3 (2K), or 4 (4K)" if file_type == "video" else "Scale must be 2 (HD) or 4 (2K)"
+        raise HTTPException(status_code=400, detail=detail)
 
     try:
         # Create job directory
@@ -103,10 +142,12 @@ async def create_job(
         retention_until = datetime.utcnow() + timedelta(hours=settings.file_retention_hours)
 
         # Map resolution to scale factor
+        # Images: 2 (HD), 4 (2K)
+        # Videos: 2 (1080p), 3 (2K), 4 (4K)
         resolution_map = {
-            2: 2,  # HD: 2x
-            4: 4,  # 2K: 4x
-            8: 8,  # 4K: 8x
+            2: 2,  # HD/1080p: 2x
+            3: 3,  # 2K: AI 2x + Lanczos (video only)
+            4: 4,  # 2K/4K: 4x
         }
 
         # Create job record
@@ -119,7 +160,7 @@ async def create_job(
             input_file_path=str(input_file_path),
             config={
                 "scale": resolution_map.get(scale, 4),
-                "target_resolution": {2: "1280x720", 4: "2560x1440", 8: "3840x2160"}.get(scale, "2560x1440"),
+                "target_resolution": {2: "1280x720", 3: "2560x1440", 4: "2560x1440"}.get(scale, "2560x1440"),
                 "denoise_strength": 0.5 if denoise_enabled else 0.0,
             },
             selected_enhancements={

@@ -200,7 +200,8 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
             config = VideoUpscaleConfig(scale_factor=4)
 
         input_path = Path(input_path)
-        output_1080p = Path(output_1080p)
+        output_1080p = Path(output_1080p) if output_1080p else None
+        output_4k = Path(output_4k) if output_4k else None
 
         # Validate input file
         if not input_path.exists():
@@ -212,6 +213,12 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
             }
 
         try:
+            # Clean up any old output files to avoid false detection
+            if output_1080p and output_1080p.exists():
+                output_1080p.unlink()
+            if output_4k and output_4k.exists():
+                output_4k.unlink()
+
             # Publish initial progress
             if progress_callback:
                 progress_callback(0)
@@ -221,13 +228,17 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
                 "python",
                 str(self.script_path),
                 str(input_path),
-                "-o", str(output_1080p),
             ]
 
-            # Add 4K output if specified
-            if output_4k:
+            # Add output based on scale
+            if config.scale_factor == 2:
+                # HD: 1080p output only
+                cmd.extend(["-o", str(output_1080p), "--no-4k"])
+            elif config.scale_factor == 4:
+                # 4K output only
                 cmd.extend(["--output-4k", str(output_4k)])
             else:
+                # scale=3 (2K): handled differently, shouldn't reach here
                 cmd.append("--no-4k")
 
             # Add denoise strength
@@ -236,7 +247,7 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
                 # This is for future enhancement
                 pass
 
-            logger.info(f"Starting video upscaling: {' '.join(cmd[:3])}...")
+            logger.info(f"Starting video upscaling command: {' '.join(cmd)}")
             start_time = time.time()
 
             # Execute upscaler with progress monitoring
@@ -262,13 +273,22 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
                 }
 
             # Verify output files
-            if not output_1080p.exists():
-                return {
-                    'success': False,
-                    'error': '1080p output file was not created',
-                    'output_1080p': None,
-                    'output_4k': None,
-                }
+            if config.scale_factor == 2:
+                if not output_1080p or not output_1080p.exists():
+                    return {
+                        'success': False,
+                        'error': '1080p output file was not created',
+                        'output_1080p': None,
+                        'output_4k': None,
+                    }
+            elif config.scale_factor == 4:
+                if not output_4k or not output_4k.exists():
+                    return {
+                        'success': False,
+                        'error': '4K output file was not created',
+                        'output_1080p': None,
+                        'output_4k': None,
+                    }
 
             processing_time = time.time() - start_time
 

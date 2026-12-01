@@ -1,6 +1,8 @@
 """Celery background worker tasks for processing jobs."""
 
 import logging
+import subprocess
+import time
 from pathlib import Path
 from datetime import datetime
 from uuid import UUID
@@ -11,6 +13,7 @@ from .models import ProcessingJob, JobEvent
 from .config import get_settings
 from .processors.local import LocalImageUpscaler, LocalVideoUpscaler
 from .processors.base import ImageUpscaleConfig, VideoUpscaleConfig
+from .utils import get_resolution_suffix
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -90,7 +93,7 @@ def process_image_upscale(self, job_id: str):
 
         # Map scale to resolution suffix
         scale = job.config.get('scale', 4)
-        resolution_suffix = {2: '_hd', 4: '_2k', 8: '_4k'}.get(scale, '_upscaled')
+        resolution_suffix = get_resolution_suffix(scale, file_type="image")
 
         output_filename = f"{original_filename.stem}{resolution_suffix}{original_filename.suffix}"
         output_path = output_dir / output_filename
@@ -210,13 +213,33 @@ def process_video_upscale(self, job_id: str):
         # Use original uploaded filename, not temp filename
         original_filename = Path(job.input_filename)
 
-        # Map scale to resolution suffix
+        # Map scale to resolution suffix and determine which upscaler to use
         scale = job.config.get('scale', 4)
-        resolution_suffix = {2: '_hd', 4: '_2k', 8: '_4k'}.get(scale, '_upscaled')
+        # Ensure scale is int (may come as string from form)
+        if isinstance(scale, str):
+            scale = int(scale)
+
+        logger.info(f"Video upscaling: scale={scale}, filename={original_filename}")
+        resolution_suffix = get_resolution_suffix(scale, file_type="video")
+        logger.info(f"Generated suffix: {resolution_suffix}")
         base_name = f"{original_filename.stem}{resolution_suffix}"
 
-        output_1080p = output_dir / f"{base_name}_1080p{original_filename.suffix}"
-        output_4k = output_dir / f"{base_name}_4k{original_filename.suffix}"
+        # Determine output paths based on scale
+        if scale == 2:
+            # HD (1080p) output only
+            output_1080p = output_dir / f"{original_filename.stem}_1080p{original_filename.suffix}"
+            output_4k = None
+            output_2k = None
+        elif scale == 3:
+            # 2K output only
+            output_2k = output_dir / f"{base_name}{original_filename.suffix}"
+            output_1080p = None
+            output_4k = None
+        elif scale == 4:
+            # 4K output only
+            output_4k = output_dir / f"{original_filename.stem}_4k{original_filename.suffix}"
+            output_1080p = None
+            output_2k = None
 
         # Upscale with progress callback
         def progress_callback(progress: int):
@@ -230,20 +253,75 @@ def process_video_upscale(self, job_id: str):
             denoise_strength=job.config.get('denoise_strength', 0.0)
         )
 
-        result = upscaler.upscale(
-            input_path=input_path,
-            output_1080p=output_1080p,
-            output_4k=output_4k,
-            config=config,
-            progress_callback=progress_callback,
-        )
+        # For scale=3 (2K), use the 2K upscaler script
+        if scale == 3:
+            script_path = Path(settings.upscale_script_dir) / "video" / "upscale_video_2k.py"
+            cmd = [
+                "python",
+                str(script_path),
+                str(input_path),
+                "-o", str(output_2k),
+                "--denoise-strength", str(config.denoise_strength),
+            ]
+
+            logger.info(f"Starting 2K video upscaling: {' '.join(cmd[:3])}...")
+            start_time = time.time()
+
+            process = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+
+            stdout, stderr = process.communicate(timeout=14400)
+            processing_time = time.time() - start_time
+
+            if process.returncode != 0:
+                error_msg = stderr or stdout or "Unknown error"
+                logger.error(f"2K video upscaling failed: {error_msg}")
+                result = {
+                    'success': False,
+                    'error': error_msg,
+                    'output_1080p': None,
+                    'output_4k': None,
+                    'output_2k': None,
+                    'processing_time_seconds': processing_time,
+                }
+            else:
+                if not output_2k.exists():
+                    result = {
+                        'success': False,
+                        'error': '2K output file was not created',
+                        'output_1080p': None,
+                        'output_4k': None,
+                        'output_2k': None,
+                        'processing_time_seconds': processing_time,
+                    }
+                else:
+                    result = {
+                        'success': True,
+                        'output_1080p': None,
+                        'output_4k': None,
+                        'output_2k': str(output_2k),
+                        'processing_time_seconds': processing_time,
+                    }
+        else:
+            # Use regular upscaler for scale=2 (1080p) and scale=4 (4K)
+            result = upscaler.upscale(
+                input_path=input_path,
+                output_1080p=output_1080p,
+                output_4k=output_4k,
+                config=config,
+                progress_callback=progress_callback,
+            )
 
         # Handle result
         if not result['success']:
             raise Exception(result['error'])
 
-        # Update job with result (store 4K output if available, else 1080p)
-        output_to_store = result['output_4k'] or result['output_1080p']
+        # Update job with result (store 2K, 4K, or 1080p output)
+        output_to_store = result.get('output_2k') or result.get('output_4k') or result.get('output_1080p')
 
         job.output_file_path = output_to_store
         job.status = "completed"

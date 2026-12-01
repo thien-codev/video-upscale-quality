@@ -527,19 +527,35 @@ def main(argv: list[str] | None = None) -> int:
     log.info("Video encoder: %s%s", encoder_name,
              f" (target {args.bitrate})" if encoder_name == "hevc_videotoolbox" else "")
 
-    # Select output resolution based on source orientation.
-    if info.height > info.width:
-        output_size = (4320, 7680) if not args.no_4k else (1080, 1920)
-        orientation = "portrait"
-    elif info.width > info.height:
-        output_size = (7680, 4320) if not args.no_4k else (1920, 1080)
-        orientation = "landscape"
+    # Select output resolution based on source orientation and args.
+    if args.output_4k:
+        # If --output-4k is specified, create 4K output (3840x2160)
+        if info.height > info.width:
+            output_size = (2160, 3840)  # Portrait 4K
+            orientation = "portrait"
+        elif info.width > info.height:
+            output_size = (3840, 2160)  # Landscape 4K
+            orientation = "landscape"
+        else:
+            output_size = (3840, 3840)  # Square 4K
+            orientation = "square"
+        dst = args.output_4k
+        log.info("Creating 4K output: %s", dst)
     else:
-        output_size = (4320, 4320) if not args.no_4k else (1080, 1080)
-        orientation = "square"
+        # Original behavior: 8K or 1080p
+        if info.height > info.width:
+            output_size = (4320, 7680) if not args.no_4k else (1080, 1920)
+            orientation = "portrait"
+        elif info.width > info.height:
+            output_size = (7680, 4320) if not args.no_4k else (1920, 1080)
+            orientation = "landscape"
+        else:
+            output_size = (4320, 4320) if not args.no_4k else (1080, 1080)
+            orientation = "square"
 
-    suffix = "_8k" if not args.no_4k else "_1080p"
-    dst = args.output or src.with_name(f"{src.stem}{suffix}.mp4")
+        suffix = "_8k" if not args.no_4k else "_1080p"
+        dst = args.output or src.with_name(f"{src.stem}{suffix}.mp4")
+
     dst.parent.mkdir(parents=True, exist_ok=True)
 
     log.info(

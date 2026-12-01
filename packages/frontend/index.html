@@ -276,6 +276,7 @@
             <button class="tab-btn active" onclick="switchTab('upload')">Upscale</button>
             <button class="tab-btn" onclick="switchTab('jobs')">My Jobs</button>
             <button class="tab-btn" id="authTabBtn" onclick="switchTab('auth')">Account</button>
+            <button class="tab-btn" onclick="switchTab('test')" style="background: #fff3cd; color: #856404;">🧪 Test</button>
         </div>
 
         <!-- Auth Tab -->
@@ -348,8 +349,8 @@
 
             <div id="uploadForm">
                 <div class="form-group">
-                    <label>Image File</label>
-                    <input type="file" id="imageFile" accept="image/*">
+                    <label>Image or Video File</label>
+                    <input type="file" id="imageFile" accept="image/*,video/mp4,video/quicktime,video/x-msvideo">
                 </div>
 
                 <div style="background: #f0f4ff; padding: 12px; border-radius: 6px; margin-bottom: 20px;">
@@ -370,7 +371,7 @@
                     <!-- Free Tier -->
                     <div id="freeTierOptions" class="hidden">
                         <label>Target Resolution</label>
-                        <select id="resolution">
+                        <select id="freeResolution">
                             <option value="2">📺 HD (1280x720) - Free</option>
                         </select>
                     </div>
@@ -378,9 +379,9 @@
                     <!-- Pro Tier -->
                     <div id="proTierOptions" class="hidden">
                         <label>Target Resolution</label>
-                        <select id="resolution">
-                            <option value="4">2️⃣ 2K (2560x1440)</option>
-                            <option value="8" selected>4️⃣ 4K (3840x2160) ⭐ Recommended</option>
+                        <select id="proResolution">
+                            <option value="4" selected>2️⃣ 2K (2560x1440)</option>
+                            <option value="3">🎬 2K Video (2560x1440)</option>
                         </select>
                         <div class="form-group checkbox" style="margin-top: 15px;">
                             <input type="checkbox" id="denoise">
@@ -417,6 +418,29 @@
             </div>
             <div id="jobsList"></div>
         </div>
+
+        <!-- Test Tab -->
+        <div id="test" class="tab-content">
+            <div style="background: #fff3cd; padding: 15px; border-radius: 6px; margin-bottom: 20px;">
+                <h3>🧪 Test Upload with Scale Values</h3>
+                <p>This tests what scale value is actually sent to the backend.</p>
+            </div>
+
+            <div id="testResults" style="background: #f8f9fa; padding: 15px; border-radius: 6px; margin-bottom: 20px; display: none;">
+                <h4>Results:</h4>
+                <pre id="testOutput" style="background: #fff; padding: 10px; border-radius: 4px; overflow-x: auto;"></pre>
+            </div>
+
+            <div class="form-group">
+                <label>Test Scale Value</label>
+                <select id="testScale">
+                    <option value="2">HD (scale=2)</option>
+                    <option value="4" selected>2K (scale=4)</option>
+                </select>
+            </div>
+
+            <button onclick="testUpload()" style="width: 100%; background: #28a745;">Test Upload with Selected Scale</button>
+        </div>
     </div>
 
     <script>
@@ -438,8 +462,98 @@
             document.getElementById('registerForm').style.display = 'none';
         }
 
+        // Initialize resolution dropdowns with defaults
+        async function initializeResolutionOptions() {
+            try {
+                // Load image options (default)
+                const res = await fetch(`${API}/api/v1/jobs/supported-scales?file_type=image`);
+                const data = await res.json();
+
+                // Populate free tier (always image)
+                const freeSelect = document.getElementById('freeResolution');
+                freeSelect.innerHTML = '';
+                data.options.forEach(opt => {
+                    const option = document.createElement('option');
+                    option.value = opt.scale;
+                    option.textContent = `${opt.label} (${opt.resolution})`;
+                    freeSelect.appendChild(option);
+                });
+
+                // Populate pro tier with image defaults (will update when file selected)
+                const proSelect = document.getElementById('proResolution');
+                proSelect.innerHTML = '';
+                data.options.forEach((opt, idx) => {
+                    const option = document.createElement('option');
+                    option.value = opt.scale;
+                    option.textContent = `${opt.label} (${opt.resolution})`;
+                    // Set last option as default (highest quality)
+                    if (idx === data.options.length - 1) {
+                        option.selected = true;
+                    }
+                    proSelect.appendChild(option);
+                });
+            } catch (err) {
+                console.error('Failed to initialize resolution options:', err);
+            }
+        }
+
         // Default to free plan
         selectPlan('free');
+        initializeResolutionOptions();
+
+        // Add file input listener to detect file type
+        document.getElementById('imageFile').addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            // Detect file type
+            const isImage = file.type.startsWith('image/');
+            const isVideo = file.type.startsWith('video/');
+
+            if (isImage || isVideo) {
+                const fileType = isImage ? 'image' : 'video';
+                await updateResolutionOptions(fileType);
+            }
+        });
+
+        async function updateResolutionOptions(fileType) {
+            try {
+                const res = await fetch(`${API}/api/v1/jobs/supported-scales?file_type=${fileType}`);
+                const data = await res.json();
+
+                // Update the appropriate dropdown
+                const selectId = selectedPlan === 'pro' ? 'proResolution' : 'freeResolution';
+                const select = document.getElementById(selectId);
+
+                // Clear existing options
+                select.innerHTML = '';
+
+                // Filter options based on plan
+                let optionsToShow = data.options;
+                if (selectedPlan === 'free') {
+                    // Free tier only allows scale=2
+                    optionsToShow = data.options.filter(opt => opt.scale === 2);
+                }
+
+                // Add filtered options from backend
+                optionsToShow.forEach((opt, idx) => {
+                    const option = document.createElement('option');
+                    option.value = opt.scale;
+                    option.textContent = `${opt.label} (${opt.resolution})`;
+                    // Set last option as default (highest quality for tier)
+                    if (idx === optionsToShow.length - 1) {
+                        option.selected = true;
+                    }
+                    select.appendChild(option);
+                });
+
+                // Show file type info
+                const fileTypeLabel = fileType === 'image' ? '🖼️ Image' : '🎬 Video';
+                console.log(`${fileTypeLabel} detected - showing supported scales: ${data.supported_scales.join(', ')}`);
+            } catch (err) {
+                console.error('Failed to load supported scales:', err);
+            }
+        }
 
         function selectPlan(plan) {
             selectedPlan = plan;
@@ -447,6 +561,17 @@
             const proOption = document.getElementById('proOption');
             const freeTierOptions = document.getElementById('freeTierOptions');
             const proTierOptions = document.getElementById('proTierOptions');
+
+            // If file is selected, update resolution options for new plan
+            const file = document.getElementById('imageFile').files[0];
+            if (file) {
+                const isImage = file.type.startsWith('image/');
+                const isVideo = file.type.startsWith('video/');
+                if (isImage || isVideo) {
+                    const fileType = isImage ? 'image' : 'video';
+                    updateResolutionOptions(fileType);
+                }
+            }
 
             if (plan === 'free') {
                 freeOption.style.borderColor = '#667eea';
@@ -578,7 +703,11 @@
 
             const formData = new FormData();
             formData.append('file', file);
-            formData.append('scale', document.getElementById('resolution').value);
+
+            // Use correct resolution dropdown based on plan
+            const resolutionId = selectedPlan === 'pro' ? 'proResolution' : 'freeResolution';
+            const scale = document.getElementById(resolutionId).value;
+            formData.append('scale', scale);
 
             if (selectedPlan === 'pro') {
                 formData.append('denoise_enabled', document.getElementById('denoise').checked);
@@ -588,7 +717,7 @@
             try {
                 console.log('Uploading:', {
                     plan: selectedPlan,
-                    scale: document.getElementById('resolution').value,
+                    scale: scale,
                     hasToken: !!token,
                     tokenLength: token ? token.length : 0
                 });
@@ -816,6 +945,70 @@
             const alert = document.getElementById(elementId);
             alert.innerHTML = `<div class="alert alert-${type}">${message}</div>`;
             setTimeout(() => { alert.innerHTML = ''; }, 5000);
+        }
+
+        async function testUpload() {
+            const scale = document.getElementById('testScale').value;
+            const resultsDiv = document.getElementById('testResults');
+            const outputDiv = document.getElementById('testOutput');
+
+            if (!token) {
+                outputDiv.textContent = '❌ Please login first (Account tab)';
+                resultsDiv.style.display = 'block';
+                return;
+            }
+
+            try {
+                outputDiv.textContent = '⏳ Testing upload with scale=' + scale + '...';
+                resultsDiv.style.display = 'block';
+
+                // Create a simple test file (1x1 pixel)
+                const canvas = document.createElement('canvas');
+                canvas.width = 1;
+                canvas.height = 1;
+                canvas.toBlob(async (blob) => {
+                    const formData = new FormData();
+                    formData.append('file', blob, 'test.jpg');
+                    formData.append('scale', scale);
+                    formData.append('denoise_enabled', 'false');
+
+                    const res = await fetch(`${API}/api/v1/jobs`, {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${token}` },
+                        body: formData
+                    });
+
+                    const data = await res.json();
+
+                    if (!res.ok) {
+                        outputDiv.textContent = `❌ Upload failed:\n${JSON.stringify(data, null, 2)}`;
+                        return;
+                    }
+
+                    const jobId = data.id;
+                    outputDiv.textContent = `✅ Job created: ${jobId}\n\nSent scale value: ${scale}\n\n⏳ Checking backend...`;
+
+                    // Wait a moment and check what was stored
+                    setTimeout(async () => {
+                        try {
+                            const jobRes = await fetch(`${API}/api/v1/jobs/${jobId}`, {
+                                headers: { 'Authorization': `Bearer ${token}` }
+                            });
+                            const job = await jobRes.json();
+
+                            const storedScale = job.config.scale;
+                            const match = storedScale == scale ? '✅ MATCH' : '❌ MISMATCH';
+
+                            outputDiv.textContent = `✅ Job created: ${jobId}\n\nSent scale:     ${scale}\nStored scale:   ${storedScale}\n${match}\n\nExpected filename suffix:\n  scale=2 → _hd\n  scale=4 → _2k`;
+                        } catch (err) {
+                            outputDiv.textContent += `\n\nError checking job: ${err.message}`;
+                        }
+                    }, 1000);
+                });
+            } catch (err) {
+                outputDiv.textContent = `❌ Error: ${err.message}`;
+                resultsDiv.style.display = 'block';
+            }
         }
     </script>
 </body>
