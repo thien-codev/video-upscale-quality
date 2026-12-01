@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     file_retention_hours: int = 24  # Auto-delete files after 24 hours
 
     # Processing
-    upscale_script_dir: str = "scripts"
+    upscale_script_dir: str = "../../scripts"  # Relative to packages/backend/src/
     max_concurrent_jobs: int = 5
     job_timeout_seconds: int = 3600  # 1 hour
 

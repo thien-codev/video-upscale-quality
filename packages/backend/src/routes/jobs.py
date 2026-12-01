@@ -1,10 +1,12 @@
 """Processing job routes."""
 
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Request
+from fastapi.responses import FileResponse
 from uuid import UUID
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 import logging
 
 from ..db import get_db
@@ -100,6 +102,13 @@ async def create_job(
         # Calculate retention time
         retention_until = datetime.utcnow() + timedelta(hours=settings.file_retention_hours)
 
+        # Map resolution to scale factor
+        resolution_map = {
+            2: 2,  # HD: 2x
+            4: 4,  # 2K: 4x
+            8: 8,  # 4K: 8x
+        }
+
         # Create job record
         job = ProcessingJob(
             user_id=user_id,
@@ -109,7 +118,8 @@ async def create_job(
             input_file_type=file_type,
             input_file_path=str(input_file_path),
             config={
-                "scale": scale,
+                "scale": resolution_map.get(scale, 4),
+                "target_resolution": {2: "1280x720", 4: "2560x1440", 8: "3840x2160"}.get(scale, "2560x1440"),
                 "denoise_strength": 0.5 if denoise_enabled else 0.0,
             },
             selected_enhancements={
@@ -206,6 +216,63 @@ async def cancel_job(
     db.commit()
 
 
+@router.delete("/{job_id}", status_code=204)
+async def delete_job(
+    job_id: UUID,
+    user_id: UUID = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Delete a job and its files."""
+    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
+
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    if job.user_id and job.user_id != user_id:
+        raise HTTPException(status_code=403, detail="Not your job")
+
+    # Delete files
+    try:
+        if job.input_file_path:
+            Path(job.input_file_path).unlink(missing_ok=True)
+        if job.output_file_path:
+            Path(job.output_file_path).unlink(missing_ok=True)
+    except Exception as e:
+        logger.error(f"Failed to delete files for job {job_id}: {e}")
+
+    # Delete from database
+    db.delete(job)
+    db.commit()
+
+
+@router.delete("", status_code=200)
+async def delete_all_jobs(
+    user_id: UUID = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Delete all jobs for the current user and their files."""
+    jobs = db.query(ProcessingJob).filter(ProcessingJob.user_id == user_id).all()
+
+    deleted_count = 0
+    for job in jobs:
+        try:
+            # Delete files
+            if job.input_file_path:
+                Path(job.input_file_path).unlink(missing_ok=True)
+            if job.output_file_path:
+                Path(job.output_file_path).unlink(missing_ok=True)
+
+            # Delete from database
+            db.delete(job)
+            deleted_count += 1
+        except Exception as e:
+            logger.error(f"Failed to delete job {job.id}: {e}")
+            continue
+
+    db.commit()
+    return {"deleted_count": deleted_count, "message": f"Deleted {deleted_count} job(s)"}
+
+
 @router.get("/{job_id}/download")
 async def download_result(
     job_id: UUID,
@@ -231,8 +298,11 @@ async def download_result(
     if not output_path.exists():
         raise HTTPException(status_code=404, detail="Output file has been deleted")
 
-    # TODO: Stream file from disk
-    return {
-        "file_path": str(output_path),
-        "message": "File streaming not yet implemented"
-    }
+    # Stream file from disk with correct filename (URL-encoded for special chars)
+    encoded_filename = quote(output_path.name.encode('utf-8'), safe='')
+    return FileResponse(
+        path=output_path,
+        media_type="application/octet-stream",
+        filename=output_path.name,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"}
+    )
