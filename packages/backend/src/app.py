@@ -2,8 +2,10 @@
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 import logging
+from pathlib import Path
 
 from .config import get_settings
 from .db import init_db
@@ -49,12 +51,16 @@ def create_app() -> FastAPI:
         return {"status": "ok", "version": settings.app_version}
 
     # Import and include routers
-    from .routes import auth, jobs, billing, users
+    from .routes import auth, jobs
 
     app.include_router(auth.router, prefix="/api/v1", tags=["auth"])
     app.include_router(jobs.router, prefix="/api/v1", tags=["jobs"])
-    app.include_router(billing.router, prefix="/api/v1", tags=["billing"])
-    app.include_router(users.router, prefix="/api/v1", tags=["users"])
+
+    # Serve static frontend files
+    frontend_path = Path(__file__).parent.parent.parent / "frontend"
+    if frontend_path.exists():
+        app.mount("/", StaticFiles(directory=str(frontend_path), html=True), name="static")
+        logger.info(f"Mounted static files from {frontend_path}")
 
     logger.info("FastAPI app created successfully")
     return app

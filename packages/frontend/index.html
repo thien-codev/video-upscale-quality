@@ -3,1013 +3,695 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Upscale Video 4K - Phase 2 Tester</title>
+    <title>AI Media Studio - Upscale Images & Videos</title>
+    <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@400;600&display=swap" rel="stylesheet">
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
+        * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            min-height: 100vh;
+            background: #f2f2f3;
+            color: #1d1f20;
+            font-family: Barlow, system-ui, sans-serif;
+            font-size: 15px;
+            line-height: 1.55;
+        }
+        a { color: #5980a6; text-decoration-color: #5980a6; text-underline-offset: 3px; }
+        button, input, select { font: inherit; color: inherit; }
+
+        header {
             display: flex;
             align-items: center;
-            justify-content: center;
-            padding: 20px;
+            gap: 32px;
+            padding: 0 32px;
+            min-height: 60px;
+            border-bottom: 1px solid rgba(29,31,32,.16);
+            background: #f2f2f3;
+            position: sticky;
+            top: 0;
+            z-index: 5;
+            flex-wrap: wrap;
+        }
+
+        .logo {
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 20px;
+            letter-spacing: .02em;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .logo-dot {
+            width: 12px;
+            height: 12px;
+            background: #5980a6;
+            display: inline-block;
+        }
+
+        nav {
+            display: flex;
+            gap: 4px;
+            flex: 1;
+            flex-wrap: wrap;
+        }
+
+        nav button {
+            background: transparent;
+            border: 0;
+            padding: 8px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 16px;
+            transition: all 0.2s;
+        }
+
+        nav button.active {
+            background: #eef6ff;
+            color: #1d1f20;
+        }
+
+        nav button:hover {
+            background: #eef6ff;
+        }
+
+        .sign-in-btn {
+            background: transparent;
+            border: 1px solid rgba(29,31,32,.16);
+            padding: 7px 14px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 15px;
         }
 
         .container {
-            background: white;
-            border-radius: 12px;
-            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
-            max-width: 600px;
-            width: 100%;
-            padding: 40px;
+            max-width: 1120px;
+            margin: 0 auto;
+            padding: 64px 32px 80px;
+        }
+
+        .section-label {
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 14px;
+            letter-spacing: .08em;
+            text-transform: uppercase;
+            color: #416180;
+            margin-bottom: 12px;
         }
 
         h1 {
-            color: #333;
-            margin-bottom: 10px;
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 64px;
+            line-height: 1.02;
+            letter-spacing: -.015em;
+            margin: 0 0 16px;
+            max-width: 820px;
+        }
+
+        h2 {
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 48px;
+            margin: 0 0 12px;
+        }
+
+        p {
+            font-size: 19px;
+            max-width: 640px;
+            margin: 0 0 40px;
+            color: rgba(29,31,32,.72);
+        }
+
+        .upload-zone {
+            position: relative;
+            border: 1.5px dashed rgba(29,31,32,.35);
+            min-height: 380px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+            padding: 40px;
+            text-align: center;
+            cursor: pointer;
+            border-radius: 4px;
+        }
+
+        .corner-mark {
+            position: absolute;
+            width: 11px;
+            height: 11px;
+            border: 1px solid #1d1f20;
+        }
+
+        .corner-mark.tl { top: -6px; left: -6px; border-top: 1px solid #1d1f20; border-left: 1px solid #1d1f20; border-right: none; border-bottom: none; }
+        .corner-mark.tr { top: -6px; right: -6px; border-top: 1px solid #1d1f20; border-right: 1px solid #1d1f20; border-left: none; border-bottom: none; }
+        .corner-mark.bl { bottom: -6px; left: -6px; border-bottom: 1px solid #1d1f20; border-left: 1px solid #1d1f20; border-right: none; border-top: none; }
+        .corner-mark.br { bottom: -6px; right: -6px; border-bottom: 1px solid #1d1f20; border-right: 1px solid #1d1f20; border-left: none; border-top: none; }
+
+        .plus-icon {
+            width: 64px;
+            height: 64px;
+            border: 1px solid rgba(29,31,32,.35);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 28px;
+            font-weight: 300;
+            color: #5980a6;
+            border-radius: 4px;
+        }
+
+        .upload-zone h3 {
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 28px;
+        }
+
+        .upload-hint {
+            color: rgba(29,31,32,.6);
+            margin-top: 4px;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        .btn-primary {
+            background: #5980a6;
+            color: #f2f2f3;
+            border: 0;
+            padding: 13px 24px;
+            border-radius: 4px;
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 17px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .btn-primary:hover {
+            background: #416180;
+        }
+
+        .btn-secondary {
+            background: transparent;
+            color: #1d1f20;
+            border: 1px solid rgba(29,31,32,.3);
+            padding: 13px 24px;
+            border-radius: 4px;
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 17px;
+            cursor: pointer;
+        }
+
+        .info-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 24px;
+            margin-top: 28px;
+            font-size: 14px;
+            color: rgba(29,31,32,.72);
+        }
+
+        .info-grid > div > div:first-child {
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            color: #1d1f20;
+            font-size: 15px;
+            text-transform: uppercase;
+            letter-spacing: .06em;
+            margin-bottom: 4px;
+        }
+
+        .workspace {
+            display: grid;
+            grid-template-columns: 260px minmax(0, 1fr) 320px;
+            min-height: calc(100vh - 60px);
+        }
+
+        aside {
+            border-right: 1px solid rgba(29,31,32,.16);
+            padding: 24px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .file-label {
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 14px;
+            letter-spacing: .06em;
+            text-transform: uppercase;
+            color: rgba(29,31,32,.6);
+        }
+
+        .file-item {
+            border: 1px solid #5980a6;
+            padding: 12px;
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+
+        .file-thumb {
+            width: 56px;
+            height: 56px;
+            flex: none;
+            background: repeating-linear-gradient(45deg, #d6ebff 0 6px, #eef6ff 6px 12px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font: 500 9px/1.2 ui-monospace, Menlo, monospace;
+            color: #416180;
             text-align: center;
         }
 
-        .subtitle {
-            color: #666;
-            text-align: center;
-            margin-bottom: 30px;
+        .file-info {
+            min-width: 0;
+        }
+
+        .file-name {
+            font-weight: 600;
             font-size: 14px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .file-meta {
+            font: 400 12px ui-monospace, Menlo, monospace;
+            color: rgba(29,31,32,.6);
+        }
+
+        .preview-section {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+
+        .preview-controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 12px 20px;
+            border-bottom: 1px solid rgba(29,31,32,.16);
+            flex-wrap: wrap;
+        }
+
+        .preview-controls button {
+            background: transparent;
+            border: 1px solid rgba(29,31,32,.16);
+            padding: 6px 12px;
+            cursor: pointer;
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 15px;
+            border-radius: 4px;
+        }
+
+        .preview-controls button.active {
+            background: #5980a6;
+            color: #f2f2f3;
+            border-color: #5980a6;
+        }
+
+        .preview-container {
+            flex: 1;
+            background: #1d2d3d;
+            position: relative;
+            min-height: 520px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 32px;
+        }
+
+        .comparison-box {
+            position: relative;
+            width: 100%;
+            max-width: 820px;
+            aspect-ratio: 4/3;
+            overflow: hidden;
+        }
+
+        .comparison-original {
+            position: absolute;
+            inset: 0;
+            background: repeating-linear-gradient(45deg, #2c455d 0 8px, #1d2d3d 8px 16px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font: 500 13px ui-monospace, Menlo, monospace;
+            color: #b5d9fd;
+        }
+
+        .comparison-enhanced {
+            position: absolute;
+            inset: 0;
+            background: repeating-linear-gradient(-45deg, #416180 0 4px, #2c455d 4px 12px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font: 500 13px ui-monospace, Menlo, monospace;
+            color: #eef6ff;
+        }
+
+        .comparison-label {
+            position: absolute;
+            top: 12px;
+            background: rgba(29,31,32,.7);
+            color: #f2f2f3;
+            padding: 4px 8px;
+            font-size: 12px;
+            letter-spacing: .06em;
+            text-transform: uppercase;
+        }
+
+        .label-original { left: 12px; }
+        .label-enhanced { right: 12px; background: #5980a6; }
+
+        .comparison-slider {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            opacity: 0;
+            cursor: ew-resize;
+            margin: 0;
+        }
+
+        .settings-panel {
+            border-left: 1px solid rgba(29,31,32,.16);
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 22px;
+            overflow: auto;
+        }
+
+        .setting-label {
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 15px;
+            text-transform: uppercase;
+            letter-spacing: .06em;
+            margin-bottom: 8px;
         }
 
         .tab-buttons {
             display: flex;
-            gap: 10px;
-            margin-bottom: 30px;
-            border-bottom: 2px solid #eee;
-        }
-
-        .tab-btn {
-            padding: 12px 20px;
-            border: none;
-            background: none;
-            cursor: pointer;
-            font-size: 14px;
-            font-weight: 600;
-            color: #999;
-            border-bottom: 3px solid transparent;
-            transition: all 0.3s;
-        }
-
-        .tab-btn.active {
-            color: #667eea;
-            border-bottom-color: #667eea;
-        }
-
-        .tab-content {
-            display: none;
-        }
-
-        .tab-content.active {
-            display: block;
-        }
-
-        .form-group {
-            margin-bottom: 20px;
-        }
-
-        label {
-            display: block;
-            margin-bottom: 8px;
-            color: #333;
-            font-weight: 600;
-            font-size: 14px;
-        }
-
-        input[type="text"],
-        input[type="email"],
-        input[type="password"],
-        input[type="file"],
-        select {
-            width: 100%;
-            padding: 12px;
-            border: 1px solid #ddd;
-            border-radius: 6px;
-            font-size: 14px;
-            transition: border-color 0.3s;
-        }
-
-        input[type="text"]:focus,
-        input[type="email"]:focus,
-        input[type="password"]:focus,
-        input[type="file"]:focus,
-        select:focus {
-            outline: none;
-            border-color: #667eea;
-            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
-        }
-
-        button {
-            width: 100%;
-            padding: 12px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            border: none;
-            border-radius: 6px;
-            font-weight: 600;
-            cursor: pointer;
-            font-size: 14px;
-            transition: transform 0.2s, box-shadow 0.2s;
-        }
-
-        button:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.3);
-        }
-
-        button:active {
-            transform: translateY(0);
-        }
-
-        .alert {
-            padding: 12px;
-            border-radius: 6px;
-            margin-bottom: 20px;
-            font-size: 14px;
-        }
-
-        .alert-success {
-            background: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
-        }
-
-        .alert-error {
-            background: #f8d7da;
-            color: #721c24;
-            border: 1px solid #f5c6cb;
-        }
-
-        .alert-info {
-            background: #d1ecf1;
-            color: #0c5460;
-            border: 1px solid #bee5eb;
-        }
-
-        .job-card {
-            background: #f8f9fa;
-            border-left: 4px solid #667eea;
-            padding: 15px;
-            border-radius: 6px;
-            margin-bottom: 15px;
-        }
-
-        .job-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 10px;
-        }
-
-        .job-id {
-            font-weight: 600;
-            color: #333;
-            font-size: 13px;
-            font-family: monospace;
-        }
-
-        .job-status {
-            display: inline-block;
-            padding: 4px 8px;
+            border: 1px solid rgba(29,31,32,.16);
             border-radius: 4px;
-            font-size: 12px;
-            font-weight: 600;
-        }
-
-        .status-pending { background: #fff3cd; color: #856404; }
-        .status-processing { background: #cfe2ff; color: #084298; }
-        .status-completed { background: #d1e7dd; color: #0f5132; }
-        .status-failed { background: #f8d7da; color: #721c24; }
-
-        .progress-bar {
-            width: 100%;
-            height: 6px;
-            background: #ddd;
-            border-radius: 3px;
             overflow: hidden;
-            margin: 10px 0;
         }
 
-        .progress-fill {
-            height: 100%;
-            background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
-            width: 0%;
-            transition: width 0.3s;
-        }
-
-        .job-info {
-            font-size: 13px;
-            color: #666;
-            margin-bottom: 10px;
-        }
-
-        .job-info span {
-            display: block;
-            margin: 4px 0;
-        }
-
-        .job-actions {
-            display: flex;
-            gap: 8px;
-        }
-
-        .job-actions button {
+        .tab-buttons button {
             flex: 1;
-            padding: 8px;
-            font-size: 12px;
-        }
-
-        .hidden { display: none; }
-
-        .spinner {
-            display: inline-block;
-            width: 14px;
-            height: 14px;
-            border: 2px solid #f3f3f3;
-            border-top: 2px solid #667eea;
-            border-radius: 50%;
-            animation: spin 1s linear infinite;
-            margin-right: 8px;
-            vertical-align: middle;
-        }
-
-        @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
-        }
-
-        .checkbox {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        input[type="checkbox"] {
-            width: auto;
+            background: transparent;
+            border: 0;
+            padding: 9px;
             cursor: pointer;
+            font-family: 'Barlow Condensed', sans-serif;
+            font-weight: 600;
+            font-size: 16px;
+            border-right: 1px solid rgba(29,31,32,.16);
         }
 
-        .checkbox label {
-            margin: 0;
-            cursor: pointer;
-            font-weight: 400;
+        .tab-buttons button:last-child { border-right: none; }
+        .tab-buttons button.active {
+            background: #5980a6;
+            color: #f2f2f3;
         }
+
+        input[type="range"] {
+            width: 100%;
+            accent-color: #5980a6;
+        }
+
+        .hidden { display: none !important; }
     </style>
 </head>
 <body>
-    <div class="container">
-        <h1>🚀 Upscale Video 4K</h1>
-        <p class="subtitle">Phase 2 API Tester</p>
-
-        <div class="tab-buttons">
-            <button class="tab-btn active" onclick="switchTab('upload')">Upscale</button>
-            <button class="tab-btn" onclick="switchTab('jobs')">My Jobs</button>
-            <button class="tab-btn" id="authTabBtn" onclick="switchTab('auth')">Account</button>
-            <button class="tab-btn" onclick="switchTab('test')" style="background: #fff3cd; color: #856404;">🧪 Test</button>
+    <header>
+        <div class="logo">
+            <span class="logo-dot"></span>
+            UPSCALE STUDIO
         </div>
+        <nav>
+            <button class="active" onclick="switchScreen('home')">Video Upscaler</button>
+            <button onclick="switchScreen('home')">Image Upscaler</button>
+            <button onclick="switchScreen('pricing')">Pricing</button>
+            <button onclick="switchScreen('examples')">Examples</button>
+        </nav>
+        <button class="sign-in-btn" onclick="switchScreen('account')">Sign in</button>
+    </header>
 
-        <!-- Auth Tab -->
-        <div id="auth" class="tab-content">
-            <div id="authAlert"></div>
+    <!-- Home Screen -->
+    <div id="home-screen" class="container">
+        <div class="section-label">Image and video upscaling</div>
+        <h1>Upscale Images & Videos with AI</h1>
+        <p>Transform low-resolution media into stunning high-quality images and videos with powerful AI enhancement.</p>
 
-            <div id="loginForm">
-                <div style="background: #f0f4ff; padding: 10px; border-radius: 6px; margin-bottom: 15px; font-size: 12px; color: #667eea;">
-                    <strong>🧪 Test Credentials:</strong><br>
-                    Email: test@example.com<br>
-                    Password: TestPassword123
-                </div>
-                <div class="form-group">
-                    <label>Email</label>
-                    <input type="email" id="email" placeholder="test@example.com" value="test@example.com">
-                </div>
-                <div class="form-group">
-                    <label>Password</label>
-                    <input type="password" id="password" placeholder="Enter password" value="TestPassword123">
-                </div>
-                <button onclick="login()">Login</button>
-                <p style="text-align: center; margin-top: 15px; color: #666; font-size: 13px;">
-                    Don't have an account? <a href="#" onclick="toggleRegister(); return false;" style="color: #667eea; text-decoration: none;">Register</a>
-                </p>
+        <div class="upload-zone" onclick="document.getElementById('fileInput').click()">
+            <i class="corner-mark tl"></i>
+            <i class="corner-mark tr"></i>
+            <i class="corner-mark bl"></i>
+            <i class="corner-mark br"></i>
+            <div class="plus-icon">+</div>
+            <div>
+                <h3>Drop images or videos here</h3>
+                <div class="upload-hint">or choose files from your device</div>
             </div>
-
-            <div id="registerForm" class="hidden">
-                <div style="background: #d4edda; padding: 10px; border-radius: 6px; margin-bottom: 15px; font-size: 12px; color: #155724;">
-                    <strong>✨ Create New Account</strong><br>
-                    Password: Min 8 chars, 1 uppercase, 1 digit
-                </div>
-                <div class="form-group">
-                    <label>Username</label>
-                    <input type="text" id="username" placeholder="e.g. john_doe">
-                </div>
-                <div class="form-group">
-                    <label>Email</label>
-                    <input type="email" id="regEmail" placeholder="your@email.com">
-                </div>
-                <div class="form-group">
-                    <label>Password</label>
-                    <input type="password" id="regPassword" placeholder="Min 8 chars, 1 uppercase, 1 digit">
-                </div>
-                <button onclick="register()">Create Account</button>
-                <p style="text-align: center; margin-top: 15px; color: #666; font-size: 13px;">
-                    Already have an account? <a href="#" onclick="toggleRegister(); return false;" style="color: #667eea; text-decoration: none;">Login</a>
-                </p>
-            </div>
-
-            <div id="userInfo" class="hidden">
-                <div class="alert alert-success">✅ You're logged in as <strong id="userEmail"></strong></div>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-                    <button onclick="switchTab('upload')">← Back to Upload</button>
-                    <button onclick="logout()" style="background: #dc3545;">Logout</button>
-                </div>
-            </div>
-
-            <div id="guestInfo" class="hidden">
-                <div class="alert alert-info">
-                    👤 You're using <strong>Free Tier</strong><br>
-                    <small>Login for Pro features (2K/4K)</small>
-                </div>
-                <button onclick="switchTab('upload')">← Back to Upload</button>
+            <div class="button-group">
+                <button class="btn-primary" onclick="uploadFile('image')">Upload Image</button>
+                <button class="btn-secondary" onclick="uploadFile('video')">Upload Video</button>
             </div>
         </div>
+        <input type="file" id="fileInput" style="display: none;" accept="image/*,video/*" onchange="goToWorkspace()">
 
-        <!-- Upload Tab -->
-        <div id="upload" class="tab-content active">
-            <div id="uploadAlert"></div>
-
-            <div id="uploadForm">
-                <div class="form-group">
-                    <label>Image or Video File</label>
-                    <input type="file" id="imageFile" accept="image/*,video/mp4,video/quicktime,video/x-msvideo">
-                </div>
-
-                <div style="background: #f0f4ff; padding: 12px; border-radius: 6px; margin-bottom: 20px;">
-                    <div style="margin-bottom: 15px;">
-                        <label style="margin-bottom: 12px;">Plan</label>
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-                            <div style="padding: 12px; border: 2px solid #ddd; border-radius: 6px; cursor: pointer; text-align: center;" id="freeOption" onclick="selectPlan('free')">
-                                <div style="font-weight: 600; color: #333; margin-bottom: 4px;">🆓 Free</div>
-                                <div style="font-size: 12px; color: #666;">No login needed</div>
-                            </div>
-                            <div style="padding: 12px; border: 2px solid #667eea; border-radius: 6px; cursor: pointer; text-align: center; background: #f0f4ff;" id="proOption" onclick="selectPlan('pro')">
-                                <div style="font-weight: 600; color: #667eea; margin-bottom: 4px;">⭐ Pro</div>
-                                <div style="font-size: 12px; color: #667eea;">Login required</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Free Tier -->
-                    <div id="freeTierOptions" class="hidden">
-                        <label>Target Resolution</label>
-                        <select id="freeResolution">
-                            <option value="2">📺 HD (1280x720) - Free</option>
-                        </select>
-                    </div>
-
-                    <!-- Pro Tier -->
-                    <div id="proTierOptions" class="hidden">
-                        <label>Target Resolution</label>
-                        <select id="proResolution">
-                            <option value="4" selected>2️⃣ 2K (2560x1440)</option>
-                            <option value="3">🎬 2K Video (2560x1440)</option>
-                        </select>
-                        <div class="form-group checkbox" style="margin-top: 15px;">
-                            <input type="checkbox" id="denoise">
-                            <label for="denoise">🎨 Enable Denoising (Pro)</label>
-                        </div>
-                        <div class="form-group checkbox">
-                            <input type="checkbox" id="faceEnhance">
-                            <label for="faceEnhance">👤 Face Enhancement (Pro)</label>
-                        </div>
-                    </div>
-                </div>
-
-                <button onclick="uploadImage()">Create Upscaling Job</button>
-                <p style="text-align: center; margin-top: 15px; color: #666; font-size: 12px;">
-                    ✨ <strong>Pro features</strong> (2x, 4x, 8x + AI enhancements) require free registration
-                </p>
+        <div class="info-grid">
+            <div>
+                <div>Formats</div>
+                <div>JPEG, PNG, MP4, MOV, WebM, MKV</div>
             </div>
-
-            <div id="uploadSuccess" class="hidden">
-                <div class="alert alert-success">
-                    ✅ Job created!<br>
-                    <strong>Job ID:</strong> <code id="newJobId" style="font-family: monospace; font-size: 12px;"></code>
-                </div>
-                <button onclick="switchTab('jobs')">View My Jobs</button>
+            <div>
+                <div>Limits</div>
+                <div>No limits on file size, length, or quality</div>
             </div>
-        </div>
-
-        <!-- Jobs Tab -->
-        <div id="jobs" class="tab-content">
-            <div id="jobsAlert"></div>
-            <div style="display: flex; gap: 10px; margin-bottom: 20px;">
-                <button onclick="loadJobs()">🔄 Refresh Jobs</button>
-                <button onclick="deleteAllJobs()" style="background: #dc3545;">🗑️ Delete All</button>
+            <div>
+                <div>Privacy</div>
+                <div>Files deleted after 24 hours automatically</div>
             </div>
-            <div id="jobsList"></div>
-        </div>
-
-        <!-- Test Tab -->
-        <div id="test" class="tab-content">
-            <div style="background: #fff3cd; padding: 15px; border-radius: 6px; margin-bottom: 20px;">
-                <h3>🧪 Test Upload with Scale Values</h3>
-                <p>This tests what scale value is actually sent to the backend.</p>
-            </div>
-
-            <div id="testResults" style="background: #f8f9fa; padding: 15px; border-radius: 6px; margin-bottom: 20px; display: none;">
-                <h4>Results:</h4>
-                <pre id="testOutput" style="background: #fff; padding: 10px; border-radius: 4px; overflow-x: auto;"></pre>
-            </div>
-
-            <div class="form-group">
-                <label>Test Scale Value</label>
-                <select id="testScale">
-                    <option value="2">HD (scale=2)</option>
-                    <option value="4" selected>2K (scale=4)</option>
-                </select>
-            </div>
-
-            <button onclick="testUpload()" style="width: 100%; background: #28a745;">Test Upload with Selected Scale</button>
         </div>
     </div>
 
+    <!-- Workspace Screen -->
+    <div id="workspace-screen" class="workspace hidden">
+        <aside>
+            <div class="file-label">Files · 1</div>
+            <div class="file-item">
+                <div class="file-thumb">[IMG]</div>
+                <div class="file-info">
+                    <div class="file-name" id="fileName">[file_name.jpg]</div>
+                    <div class="file-meta">[W×H] · [size]</div>
+                </div>
+            </div>
+            <button class="btn-secondary" style="width: 100%; padding: 10px;" onclick="document.getElementById('fileInput').click()">+ Add files</button>
+            <div style="margin-top: auto; font-size: 13px; color: rgba(29,31,32,.6);">
+                Original metadata: format, resolution, duration, color space.
+            </div>
+        </aside>
+
+        <section class="preview-section">
+            <div class="preview-controls">
+                <button class="active" onclick="setCompareMode('slider')">Slider</button>
+                <button onclick="setCompareMode('side')">Side by side</button>
+                <div style="flex: 1;"></div>
+                <button onclick="setZoom(-1)">Zoom −</button>
+                <button onclick="setZoom(1)">Fit</button>
+                <button onclick="setZoom(1)">Zoom +</button>
+                <button onclick="fullscreen()">Full screen</button>
+            </div>
+
+            <div class="preview-container">
+                <div class="comparison-box">
+                    <div class="comparison-original">[original preview]</div>
+                    <div class="comparison-enhanced">[enhanced preview]</div>
+                    <span class="comparison-label label-original">Original</span>
+                    <span class="comparison-label label-enhanced">Enhanced</span>
+                    <input type="range" min="0" max="100" value="50" class="comparison-slider">
+                </div>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-top: 1px solid rgba(29,31,32,.16); background: #f2f2f3;">
+                <div style="font-size: 14px; color: rgba(29,31,32,.72);"><strong>Ready</strong> · 1 file · ~30s</div>
+                <div style="flex: 1;"></div>
+                <button class="btn-primary" onclick="startProcessing()">Enhance</button>
+            </div>
+        </section>
+
+        <div class="settings-panel">
+            <div>
+                <div class="tab-buttons">
+                    <button class="active" onclick="setType('image')">Image</button>
+                    <button onclick="setType('video')">Video</button>
+                </div>
+            </div>
+
+            <div id="image-settings">
+                <div>
+                    <div class="setting-label">Upscaling factor</div>
+                    <div class="tab-buttons">
+                        <button class="active" onclick="setFactor('2x')">2×</button>
+                        <button onclick="setFactor('4x')">4×</button>
+                        <button onclick="setFactor('8x')">8×</button>
+                    </div>
+                </div>
+
+                <label style="display: flex; flex-direction: column; gap: 6px; font-size: 14px;">
+                    <span style="display: flex; justify-content: space-between;">
+                        <strong>Denoising</strong>
+                        <span style="font: 400 12px ui-monospace;">40</span>
+                    </span>
+                    <input type="range" min="0" max="100" value="40">
+                </label>
+
+                <label style="display: flex; flex-direction: column; gap: 6px; font-size: 14px;">
+                    <span style="display: flex; justify-content: space-between;">
+                        <strong>Sharpening</strong>
+                        <span style="font: 400 12px ui-monospace;">30</span>
+                    </span>
+                    <input type="range" min="0" max="100" value="30">
+                </label>
+
+                <button style="display: flex; justify-content: space-between; align-items: center; gap: 12px; background: transparent; border: 1px solid rgba(29,31,32,.16); padding: 10px 12px; cursor: pointer; font-size: 14px; text-align: left; width: 100%;">
+                    <span><strong>Face enhancement</strong><br><span style="font-size: 12px; color: rgba(29,31,32,.6);">Applies face model to detected faces</span></span>
+                    <span style="font: 500 12px ui-monospace;">On</span>
+                </button>
+
+                <div>
+                    <div class="setting-label">Output format</div>
+                    <div class="tab-buttons">
+                        <button class="active">PNG</button>
+                        <button>JPG</button>
+                        <button>WEBP</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Processing Screen -->
+    <div id="processing-screen" class="container hidden" style="max-width: 760px;">
+        <div class="section-label">Processing · [file_name.jpg]</div>
+        <h2>Enhancing your file</h2>
+        <div style="position: relative; height: 6px; background: #e9e9ea; overflow: hidden; margin-bottom: 8px; border-radius: 3px;">
+            <div style="position: absolute; top: 0; bottom: 0; width: 30%; background: #5980a6; animation: slideIn 2s ease-in-out infinite;"></div>
+        </div>
+        <div style="font: 400 12px ui-monospace; color: rgba(29,31,32,.6); margin-bottom: 32px;">Progress: 30% · Elapsed: 10s</div>
+
+        <div style="border-top: 1px solid rgba(29,31,32,.16);">
+            <div style="display: flex; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid rgba(29,31,32,.16); color: rgba(29,31,32,.72);">
+                <span style="width: 12px; height: 12px; border: 1px solid #5980a6; border-radius: 2px;"></span>
+                <span style="flex: 1;">Analyzing input</span>
+                <span style="font: 400 12px ui-monospace;">In progress</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 16px; padding: 14px 0; color: rgba(29,31,32,.6);">
+                <span style="width: 12px; height: 12px; border: 1px solid rgba(29,31,32,.3);"></span>
+                <span style="flex: 1;">Denoising</span>
+                <span style="font: 400 12px ui-monospace;">Pending</span>
+            </div>
+        </div>
+
+        <div style="display: flex; gap: 12px; margin-top: 32px;">
+            <button class="btn-secondary" onclick="switchScreen('home')">Cancel</button>
+            <button class="btn-primary" onclick="switchScreen('results')">Show result</button>
+        </div>
+
+        <style>
+            @keyframes slideIn {
+                0% { width: 0%; }
+                50% { width: 70%; }
+                100% { width: 100%; }
+            }
+        </style>
+    </div>
+
+    <!-- Results Screen -->
+    <div id="results-screen" class="hidden" style="display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: calc(100vh - 60px);">
+        <section style="padding: 24px 32px; display: flex; flex-direction: column; gap: 16px;">
+            <div class="section-label">Result · Compare</div>
+            <div class="preview-container" style="flex: 1;">
+                <div class="comparison-box">
+                    <div class="comparison-original">[original preview]</div>
+                    <div class="comparison-enhanced">[enhanced preview]</div>
+                    <span class="comparison-label label-original">Original</span>
+                    <span class="comparison-label label-enhanced">Enhanced</span>
+                    <input type="range" min="0" max="100" value="50" class="comparison-slider">
+                </div>
+            </div>
+        </section>
+
+        <aside style="border-left: 1px solid rgba(29,31,32,.16); padding: 24px; display: flex; flex-direction: column; gap: 20px;">
+            <div>
+                <div class="setting-label">Metadata</div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid rgba(29,31,32,.16); font-size: 14px;">
+                    <div style="padding: 10px 0; border-bottom: 1px solid rgba(29,31,32,.16); color: rgba(29,31,32,.6);">Original</div>
+                    <div style="padding: 10px 0; border-bottom: 1px solid rgba(29,31,32,.16); font: 400 13px ui-monospace;">[W×H]</div>
+                    <div style="padding: 10px 0; border-bottom: 1px solid rgba(29,31,32,.16); color: rgba(29,31,32,.6);">Enhanced</div>
+                    <div style="padding: 10px 0; border-bottom: 1px solid rgba(29,31,32,.16); font: 400 13px ui-monospace;">[W×H]</div>
+                    <div style="padding: 10px 0; color: rgba(29,31,32,.6);">File size</div>
+                    <div style="padding: 10px 0; font: 400 13px ui-monospace;">[size] → [size]</div>
+                </div>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 10px; margin-top: auto;">
+                <button class="btn-primary" style="width: 100%; padding: 13px;">Download</button>
+                <button class="btn-secondary" style="width: 100%; padding: 12px;" onclick="switchScreen('home')">Process another</button>
+            </div>
+        </aside>
+    </div>
+
     <script>
-        const API = 'http://localhost:5001';
-        let token = localStorage.getItem('token');
-        let currentUserId = localStorage.getItem('userId');
-        let currentEmail = localStorage.getItem('email');
-        let selectedPlan = 'free';
-
-        // Initialize
-        if (token) {
-            document.getElementById('userInfo').style.display = 'block';
-            document.getElementById('guestInfo').style.display = 'none';
-            document.getElementById('userEmail').textContent = currentEmail;
-        } else {
-            document.getElementById('userInfo').style.display = 'none';
-            document.getElementById('guestInfo').style.display = 'block';
-            document.getElementById('loginForm').style.display = 'block';
-            document.getElementById('registerForm').style.display = 'none';
+        function switchScreen(screen) {
+            document.querySelectorAll('[id$="-screen"]').forEach(el => el.classList.add('hidden'));
+            document.getElementById(screen + '-screen').classList.remove('hidden');
         }
 
-        // Initialize resolution dropdowns with defaults
-        async function initializeResolutionOptions() {
-            try {
-                // Load image options (default)
-                const res = await fetch(`${API}/api/v1/jobs/supported-scales?file_type=image`);
-                const data = await res.json();
-
-                // Populate free tier (always image)
-                const freeSelect = document.getElementById('freeResolution');
-                freeSelect.innerHTML = '';
-                data.options.forEach(opt => {
-                    const option = document.createElement('option');
-                    option.value = opt.scale;
-                    option.textContent = `${opt.label} (${opt.resolution})`;
-                    freeSelect.appendChild(option);
-                });
-
-                // Populate pro tier with image defaults (will update when file selected)
-                const proSelect = document.getElementById('proResolution');
-                proSelect.innerHTML = '';
-                data.options.forEach((opt, idx) => {
-                    const option = document.createElement('option');
-                    option.value = opt.scale;
-                    option.textContent = `${opt.label} (${opt.resolution})`;
-                    // Set last option as default (highest quality)
-                    if (idx === data.options.length - 1) {
-                        option.selected = true;
-                    }
-                    proSelect.appendChild(option);
-                });
-            } catch (err) {
-                console.error('Failed to initialize resolution options:', err);
+        function goToWorkspace() {
+            const fileName = document.getElementById('fileInput').files[0]?.name;
+            if (fileName) {
+                document.getElementById('fileName').textContent = fileName;
+                switchScreen('workspace');
             }
         }
 
-        // Default to free plan
-        selectPlan('free');
-        initializeResolutionOptions();
-
-        // Add file input listener to detect file type
-        document.getElementById('imageFile').addEventListener('change', async (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-
-            // Detect file type
-            const isImage = file.type.startsWith('image/');
-            const isVideo = file.type.startsWith('video/');
-
-            if (isImage || isVideo) {
-                const fileType = isImage ? 'image' : 'video';
-                await updateResolutionOptions(fileType);
-            }
-        });
-
-        async function updateResolutionOptions(fileType) {
-            try {
-                const res = await fetch(`${API}/api/v1/jobs/supported-scales?file_type=${fileType}`);
-                const data = await res.json();
-
-                // Update the appropriate dropdown
-                const selectId = selectedPlan === 'pro' ? 'proResolution' : 'freeResolution';
-                const select = document.getElementById(selectId);
-
-                // Clear existing options
-                select.innerHTML = '';
-
-                // Filter options based on plan
-                let optionsToShow = data.options;
-                if (selectedPlan === 'free') {
-                    // Free tier only allows scale=2
-                    optionsToShow = data.options.filter(opt => opt.scale === 2);
-                }
-
-                // Add filtered options from backend
-                optionsToShow.forEach((opt, idx) => {
-                    const option = document.createElement('option');
-                    option.value = opt.scale;
-                    option.textContent = `${opt.label} (${opt.resolution})`;
-                    // Set last option as default (highest quality for tier)
-                    if (idx === optionsToShow.length - 1) {
-                        option.selected = true;
-                    }
-                    select.appendChild(option);
-                });
-
-                // Show file type info
-                const fileTypeLabel = fileType === 'image' ? '🖼️ Image' : '🎬 Video';
-                console.log(`${fileTypeLabel} detected - showing supported scales: ${data.supported_scales.join(', ')}`);
-            } catch (err) {
-                console.error('Failed to load supported scales:', err);
-            }
+        function uploadFile(type) {
+            document.getElementById('fileInput').click();
         }
 
-        function selectPlan(plan) {
-            selectedPlan = plan;
-            const freeOption = document.getElementById('freeOption');
-            const proOption = document.getElementById('proOption');
-            const freeTierOptions = document.getElementById('freeTierOptions');
-            const proTierOptions = document.getElementById('proTierOptions');
-
-            // If file is selected, update resolution options for new plan
-            const file = document.getElementById('imageFile').files[0];
-            if (file) {
-                const isImage = file.type.startsWith('image/');
-                const isVideo = file.type.startsWith('video/');
-                if (isImage || isVideo) {
-                    const fileType = isImage ? 'image' : 'video';
-                    updateResolutionOptions(fileType);
-                }
-            }
-
-            if (plan === 'free') {
-                freeOption.style.borderColor = '#667eea';
-                freeOption.style.background = '#f0f4ff';
-                proOption.style.borderColor = '#ddd';
-                proOption.style.background = 'white';
-                freeTierOptions.classList.remove('hidden');
-                proTierOptions.classList.add('hidden');
-            } else {
-                freeOption.style.borderColor = '#ddd';
-                freeOption.style.background = 'white';
-                proOption.style.borderColor = '#667eea';
-                proOption.style.background = '#f0f4ff';
-                freeTierOptions.classList.add('hidden');
-                proTierOptions.classList.remove('hidden');
-            }
+        function startProcessing() {
+            switchScreen('processing');
+            setTimeout(() => {
+                switchScreen('results');
+            }, 2000);
         }
 
-        function switchTab(tab) {
-            document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
-            document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
-            document.getElementById(tab).classList.add('active');
-            document.querySelector(`.tab-btn[onclick="switchTab('${tab}')"]`).classList.add('active');
-        }
-
-        function toggleRegister() {
-            document.getElementById('loginForm').classList.toggle('hidden');
-            document.getElementById('registerForm').classList.toggle('hidden');
-        }
-
-        async function register() {
-            const username = document.getElementById('username').value;
-            const email = document.getElementById('regEmail').value;
-            const password = document.getElementById('regPassword').value;
-
-            if (!username || !email || !password) {
-                showAlert('authAlert', 'All fields required', 'error');
-                return;
-            }
-
-            try {
-                const res = await fetch(`${API}/api/v1/auth/register`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username, email, password })
-                });
-
-                if (!res.ok) throw new Error('Registration failed');
-
-                const data = await res.json();
-                token = data.access_token;
-                localStorage.setItem('token', token);
-                localStorage.setItem('email', email);
-
-                showAlert('authAlert', '✅ Registered successfully! Logging in...', 'success');
-                setTimeout(() => login(), 1000);
-            } catch (err) {
-                showAlert('authAlert', '❌ ' + err.message, 'error');
-            }
-        }
-
-        async function login() {
-            const email = document.getElementById('email').value || document.getElementById('regEmail').value;
-            const password = document.getElementById('password').value || document.getElementById('regPassword').value;
-
-            if (!email || !password) {
-                showAlert('authAlert', 'Email and password required', 'error');
-                return;
-            }
-
-            try {
-                const res = await fetch(`${API}/api/v1/auth/login`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ email, password })
-                });
-
-                if (!res.ok) throw new Error('Login failed');
-
-                const data = await res.json();
-                token = data.access_token;
-                localStorage.setItem('token', token);
-                localStorage.setItem('email', email);
-
-                document.getElementById('loginForm').style.display = 'none';
-                document.getElementById('registerForm').style.display = 'none';
-                document.getElementById('userInfo').style.display = 'block';
-                document.getElementById('guestInfo').style.display = 'none';
-                document.getElementById('userEmail').textContent = email;
-
-                showAlert('authAlert', '✅ Logged in successfully!', 'success');
-            } catch (err) {
-                showAlert('authAlert', '❌ ' + err.message, 'error');
-            }
-        }
-
-        function logout() {
-            token = null;
-            localStorage.removeItem('token');
-            localStorage.removeItem('email');
-            document.getElementById('loginForm').style.display = 'block';
-            document.getElementById('userInfo').style.display = 'none';
-            document.getElementById('guestInfo').style.display = 'block';
-            showAlert('authAlert', '✅ Logged out', 'success');
-            switchTab('upload');
-        }
-
-        async function uploadImage() {
-            if (!token) {
-                showAlert('uploadAlert', 'Please login first', 'error');
-                return;
-            }
-
-            const file = document.getElementById('imageFile').files[0];
-            if (!file) {
-                showAlert('uploadAlert', 'Please select an image', 'error');
-                return;
-            }
-
-            // Check if Pro features selected without login
-            if (selectedPlan === 'pro' && !token) {
-                showAlert('uploadAlert', '⭐ Pro features (2K/4K) require registration', 'error');
-                setTimeout(() => {
-                    switchTab('auth');
-                    document.getElementById('loginForm').style.display = 'block';
-                }, 500);
-                return;
-            }
-
-            const formData = new FormData();
-            formData.append('file', file);
-
-            // Use correct resolution dropdown based on plan
-            const resolutionId = selectedPlan === 'pro' ? 'proResolution' : 'freeResolution';
-            const scale = document.getElementById(resolutionId).value;
-            formData.append('scale', scale);
-
-            if (selectedPlan === 'pro') {
-                formData.append('denoise_enabled', document.getElementById('denoise').checked);
-                formData.append('face_enhance_enabled', document.getElementById('faceEnhance').checked);
-            }
-
-            try {
-                console.log('Uploading:', {
-                    plan: selectedPlan,
-                    scale: scale,
-                    hasToken: !!token,
-                    tokenLength: token ? token.length : 0
-                });
-
-                const res = await fetch(`${API}/api/v1/jobs`, {
-                    method: 'POST',
-                    headers: token ? { 'Authorization': `Bearer ${token}` } : {},
-                    body: formData
-                });
-
-                console.log('Response:', res.status, res.statusText);
-
-                if (!res.ok) {
-                    const errorData = await res.json();
-                    console.error('Error response:', errorData);
-                    throw new Error(errorData.detail || 'Upload failed');
-                }
-
-                const data = await res.json();
-                document.getElementById('newJobId').textContent = data.id;
-                document.getElementById('uploadForm').style.display = 'none';
-                document.getElementById('uploadSuccess').style.display = 'block';
-
-                const tierText = selectedPlan === 'free' ? '🆓 Free (HD)' : '⭐ Pro (2K/4K)';
-                showAlert('uploadAlert', `✅ Job created! ${tierText}`, 'success');
-
-                // Save free tier jobs to localStorage for tracking without login
-                if (selectedPlan === 'free') {
-                    localStorage.setItem('lastFreeJob', JSON.stringify({
-                        id: data.id,
-                        filename: file.name,
-                        type: data.job_type || 'image_upscale',
-                        created: new Date().toLocaleString()
-                    }));
-                }
-
-                setTimeout(() => switchTab('jobs'), 1500);
-            } catch (err) {
-                showAlert('uploadAlert', '❌ ' + err.message, 'error');
-            }
-        }
-
-        async function loadJobs() {
-            if (!token) {
-                // Show recent free tier job from localStorage
-                const recentJob = localStorage.getItem('lastFreeJob');
-                if (recentJob) {
-                    const job = JSON.parse(recentJob);
-                    document.getElementById('jobsList').innerHTML = `
-                        <div class="alert alert-info">ℹ️ Login to view full job history</div>
-                        <div class="job-card">
-                            <div class="job-header">
-                                <div class="job-id">Job: ${job.id.substring(0, 8)}...</div>
-                                <div class="job-status status-pending">PENDING</div>
-                            </div>
-                            <div class="progress-bar">
-                                <div class="progress-fill" style="width: 0%"></div>
-                            </div>
-                            <div class="job-info">
-                                <span>📄 ${job.filename}</span>
-                                <span>⚡ Type: ${job.type} | Progress: 0%</span>
-                                <span>🆓 Free Tier (HD)</span>
-                            </div>
-                        </div>
-                    `;
-                } else {
-                    document.getElementById('jobsList').innerHTML = '<div class="alert alert-info">No jobs yet. <a href="#" onclick="switchTab(\'upload\'); return false;" style="color: #667eea;">Upload an image →</a></div>';
-                }
-                return;
-            }
-
-            try {
-                const res = await fetch(`${API}/api/v1/jobs`, {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-
-                if (!res.ok) throw new Error('Failed to load jobs');
-
-                const jobs = await res.json();
-
-                if (!Array.isArray(jobs) || jobs.length === 0) {
-                    document.getElementById('jobsList').innerHTML = '<div class="alert alert-info">No jobs yet</div>';
-                    return;
-                }
-
-                let html = '';
-                for (const job of jobs) {
-                    const statusClass = `status-${job.status || 'pending'}`;
-                    html += `
-                        <div class="job-card">
-                            <div class="job-header">
-                                <div class="job-id">Job: ${(job.id || 'N/A').substring(0, 8)}...</div>
-                                <div class="job-status ${statusClass}">${(job.status || 'pending').toUpperCase()}</div>
-                            </div>
-                            <div class="progress-bar">
-                                <div class="progress-fill" style="width: ${job.progress_percentage || 0}%"></div>
-                            </div>
-                            <div class="job-info">
-                                <span>📄 ${job.input_filename || 'N/A'}</span>
-                                <span>⚡ Type: ${job.job_type || 'N/A'} | Progress: ${job.progress_percentage || 0}%</span>
-                                <span>⏱️ Created: ${new Date(job.created_at).toLocaleString()}</span>
-                            </div>
-                            <div class="job-actions">
-                                <button onclick="refreshJob('${job.id}')">🔄 Refresh</button>
-                                ${job.status === 'completed' && job.output_file_path ? `
-                                    <button onclick="downloadJob('${job.id}')">⬇️ Download</button>
-                                ` : ''}
-                                <button onclick="deleteJob('${job.id}')" style="background: #dc3545;">🗑️ Delete</button>
-                            </div>
-                        </div>
-                    `;
-                }
-                document.getElementById('jobsList').innerHTML = html;
-            } catch (err) {
-                showAlert('jobsAlert', '❌ ' + err.message, 'error');
-            }
-        }
-
-        async function refreshJob(jobId) {
-            switchTab('jobs');
-            await loadJobs();
-        }
-
-        async function downloadJob(jobId) {
-            if (!token) {
-                showAlert('jobsAlert', 'Please login first', 'error');
-                return;
-            }
-
-            try {
-                const res = await fetch(`${API}/api/v1/jobs/${jobId}/download`, {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-
-                if (!res.ok) throw new Error('Download failed');
-
-                // Get filename from response headers or use default
-                const contentDisposition = res.headers.get('content-disposition');
-                let filename = 'upscaled_image.png';
-                if (contentDisposition) {
-                    // Try RFC 5987 format first: filename*=UTF-8''<encoded>
-                    let match = contentDisposition.match(/filename\*=UTF-8''(.+?)(?:;|$)/);
-                    if (match) {
-                        filename = decodeURIComponent(match[1]);
-                    } else {
-                        // Fallback to standard format: filename=<name>
-                        match = contentDisposition.match(/filename=(?:(['"])(.+?)\1|([^;\n]+))/);
-                        if (match) filename = match[2] || match[3];
-                    }
-                }
-
-                // Download file
-                const blob = await res.blob();
-                const url = window.URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = filename;
-                document.body.appendChild(a);
-                a.click();
-                window.URL.revokeObjectURL(url);
-                a.remove();
-
-                showAlert('jobsAlert', '✅ Downloading ' + filename, 'success');
-            } catch (err) {
-                showAlert('jobsAlert', '❌ ' + err.message, 'error');
-            }
-        }
-
-        async function deleteJob(jobId) {
-            if (!token) {
-                showAlert('jobsAlert', 'Please login first', 'error');
-                return;
-            }
-
-            if (!confirm('Delete this job and its files? This cannot be undone.')) {
-                return;
-            }
-
-            try {
-                const res = await fetch(`${API}/api/v1/jobs/${jobId}`, {
-                    method: 'DELETE',
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-
-                if (!res.ok) throw new Error('Delete failed');
-
-                showAlert('jobsAlert', '✅ Job deleted successfully', 'success');
-                await loadJobs();  // Refresh job list
-            } catch (err) {
-                showAlert('jobsAlert', '❌ ' + err.message, 'error');
-            }
-        }
-
-        async function deleteAllJobs() {
-            if (!token) {
-                showAlert('jobsAlert', 'Please login first', 'error');
-                return;
-            }
-
-            if (!confirm('⚠️ Delete ALL jobs and their files? This cannot be undone!')) {
-                return;
-            }
-
-            if (!confirm('Are you absolutely sure? This will delete everything.')) {
-                return;
-            }
-
-            try {
-                const res = await fetch(`${API}/api/v1/jobs`, {
-                    method: 'DELETE',
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-
-                if (!res.ok) throw new Error('Delete all failed');
-
-                const data = await res.json();
-                showAlert('jobsAlert', `✅ Deleted ${data.deleted_count} job(s)`, 'success');
-                await loadJobs();  // Refresh job list
-            } catch (err) {
-                showAlert('jobsAlert', '❌ ' + err.message, 'error');
-            }
-        }
-
-        function showAlert(elementId, message, type) {
-            const alert = document.getElementById(elementId);
-            alert.innerHTML = `<div class="alert alert-${type}">${message}</div>`;
-            setTimeout(() => { alert.innerHTML = ''; }, 5000);
-        }
-
-        async function testUpload() {
-            const scale = document.getElementById('testScale').value;
-            const resultsDiv = document.getElementById('testResults');
-            const outputDiv = document.getElementById('testOutput');
-
-            if (!token) {
-                outputDiv.textContent = '❌ Please login first (Account tab)';
-                resultsDiv.style.display = 'block';
-                return;
-            }
-
-            try {
-                outputDiv.textContent = '⏳ Testing upload with scale=' + scale + '...';
-                resultsDiv.style.display = 'block';
-
-                // Create a simple test file (1x1 pixel)
-                const canvas = document.createElement('canvas');
-                canvas.width = 1;
-                canvas.height = 1;
-                canvas.toBlob(async (blob) => {
-                    const formData = new FormData();
-                    formData.append('file', blob, 'test.jpg');
-                    formData.append('scale', scale);
-                    formData.append('denoise_enabled', 'false');
-
-                    const res = await fetch(`${API}/api/v1/jobs`, {
-                        method: 'POST',
-                        headers: { 'Authorization': `Bearer ${token}` },
-                        body: formData
-                    });
-
-                    const data = await res.json();
-
-                    if (!res.ok) {
-                        outputDiv.textContent = `❌ Upload failed:\n${JSON.stringify(data, null, 2)}`;
-                        return;
-                    }
-
-                    const jobId = data.id;
-                    outputDiv.textContent = `✅ Job created: ${jobId}\n\nSent scale value: ${scale}\n\n⏳ Checking backend...`;
-
-                    // Wait a moment and check what was stored
-                    setTimeout(async () => {
-                        try {
-                            const jobRes = await fetch(`${API}/api/v1/jobs/${jobId}`, {
-                                headers: { 'Authorization': `Bearer ${token}` }
-                            });
-                            const job = await jobRes.json();
-
-                            const storedScale = job.config.scale;
-                            const match = storedScale == scale ? '✅ MATCH' : '❌ MISMATCH';
-
-                            outputDiv.textContent = `✅ Job created: ${jobId}\n\nSent scale:     ${scale}\nStored scale:   ${storedScale}\n${match}\n\nExpected filename suffix:\n  scale=2 → _hd\n  scale=4 → _2k`;
-                        } catch (err) {
-                            outputDiv.textContent += `\n\nError checking job: ${err.message}`;
-                        }
-                    }, 1000);
-                });
-            } catch (err) {
-                outputDiv.textContent = `❌ Error: ${err.message}`;
-                resultsDiv.style.display = 'block';
-            }
-        }
+        function setCompareMode(mode) {}
+        function setZoom(dir) {}
+        function fullscreen() {}
+        function setType(type) {}
+        function setFactor(factor) {}
     </script>
 </body>
 </html>

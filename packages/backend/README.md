@@ -1,16 +1,16 @@
-# Upscale Backend API
+# Backend API - AI Media Studio
 
-Node.js + Express REST API for the Upscale Video 4K system.
+FastAPI-based REST API for the AI Media Studio upscaling platform.
 
 ## Setup
 
 ```bash
-# Install dependencies (from monorepo root)
-npm install
+# Create virtual environment
+python -m venv venv
+source venv/bin/activate  # Windows: venv\Scripts\activate
 
-# or specific to this package
-cd packages/backend
-npm install
+# Install dependencies
+pip install -r requirements.txt
 
 # Copy environment file
 cp .env.example .env
@@ -21,79 +21,81 @@ cp .env.example .env
 ## Development
 
 ```bash
-# Start development server (from monorepo root)
-npm run dev
-
-# or specific to this package
-npm run dev
+# Start development server
+python main.py
 ```
 
-The API will be available at `http://localhost:5000`
+The API will be available at `http://localhost:5001`
 
 ## Project Structure
 
 ```
 src/
-├── config/          # Configuration files
-├── middleware/      # Express middleware
-├── routes/          # API routes
-├── controllers/     # Request handlers
-├── services/        # Business logic
-├── models/          # Data models
-├── types/           # TypeScript types
-├── db/              # Database setup
-└── app.ts           # Express app setup
+├── __init__.py
+├── app.py           # FastAPI app factory
+├── main.py          # Entry point
+├── config.py        # Settings
+├── db.py            # Database init
+├── models.py        # SQLAlchemy models
+├── schemas.py       # Pydantic schemas
+├── utils.py         # Utilities
+├── workers.py       # Celery workers
+├── celery_app.py    # Celery config
+└── routes/
+    ├── __init__.py
+    ├── auth.py      # Authentication
+    └── jobs.py      # Job management
 ```
 
 ## API Endpoints
 
-### Authentication
-- `POST /api/auth/register` - Register new user
-- `POST /api/auth/login` - Login and get JWT token
-- `POST /api/auth/refresh` - Refresh JWT token
-- `POST /api/auth/logout` - Logout
+### Authentication (`/api/v1/auth/`)
+- `POST /register` - Register new user
+- `POST /login` - Login and get JWT token
+- `POST /logout` - Logout
 
-### Upload
-- `POST /api/upload` - Upload file
-- `GET /api/files/:id` - Get file info
+### Jobs (`/api/v1/jobs/`)
+- `POST /create` - Create upscaling job (file upload)
+- `GET /` - List user's jobs
+- `DELETE /{job_id}` - Delete job
+- `GET /{job_id}/download` - Download result
 
-### Jobs
-- `POST /api/jobs` - Create upscaling job
-- `GET /api/jobs` - List user's jobs
-- `GET /api/jobs/:id` - Get job status
-- `DELETE /api/jobs/:id` - Cancel job
-- `GET /api/jobs/:id/download` - Download result
-
-### User
-- `GET /api/users/profile` - Get profile
-- `PUT /api/users/profile` - Update profile
+### Health Check
+- `GET /health` - API status
 
 ## Database
 
-Initialize database:
+The app uses SQLite by default (auto-initialized on startup).
 
 ```bash
-npm run migrate
-```
+# Access database
+sqlite3 upscale.db
 
-Seed with test data:
-
-```bash
-npm run seed
+# Reset database
+rm upscale.db
 ```
 
 ## Testing
 
 ```bash
-npm run test
-npm run test:cov
+# Run tests
+pytest
+
+# With coverage
+pytest --cov=src
+
+# Specific test file
+pytest tests/test_filename_generation.py -v
 ```
 
-## Building
+## Deployment
 
 ```bash
-npm run build
-npm start
+# Production dependencies
+pip install -r requirements-prod.txt
+
+# Run with Gunicorn
+gunicorn -w 4 -k uvicorn.workers.UvicornWorker src.app:app --bind 0.0.0.0:5001
 ```
 
 ## Environment Variables
@@ -101,7 +103,8 @@ npm start
 See `.env.example` for all available configuration options.
 
 Key variables:
-- `DATABASE_URL` - PostgreSQL connection string
-- `REDIS_URL` - Redis connection string
-- `JWT_SECRET` - Secret for JWT signing
-- `AWS_S3_BUCKET` - S3 bucket name for file storage
+- `API_PORT` - Server port (default: 5001)
+- `DATABASE_URL` - Database connection (default: SQLite)
+- `JWT_SECRET` - Secret for JWT signing (CHANGE IN PRODUCTION!)
+- `MAX_FILE_SIZE_MB` - Max upload size (default: 5000MB)
+- `ESRGAN_DEVICE` - CPU or CUDA for processing
