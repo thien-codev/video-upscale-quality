@@ -1,6 +1,6 @@
 """Processing job routes."""
 
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Request
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Request, Form
 from fastapi.responses import FileResponse
 from uuid import UUID
 from datetime import datetime, timedelta
@@ -26,9 +26,9 @@ logger = logging.getLogger(__name__)
 async def create_job(
     request: Request,
     file: UploadFile = File(...),
-    scale: int = 4,
-    denoise_enabled: bool = False,
-    face_enhance_enabled: bool = False,
+    scale: int = Form(4),
+    denoise_enabled: bool = Form(False),
+    face_enhance_enabled: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     """
