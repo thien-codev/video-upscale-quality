@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Upscale Video 4K - Neumorphic UI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --bg-primary: #F0F4F9;
+            --bg-secondary: #FFFFFF;
+            --text-primary: #2D3748;
+            --text-secondary: #718096;
+            --accent: #667EEA;
+            --accent-light: #818CF8;
+            --success: #48BB78;
+            --warning: #ED8936;
+            --error: #F56565;
+            --shadow-sm: 2px 2px 5px #E2E8F0, -2px -2px 5px #FFFFFF;
+            --shadow-md: 5px 5px 10px #CBD5E1, -5px -5px 10px #FFFFFF;
+            --shadow-lg: 8px 8px 15px #CBD5E1, -8px -8px 15px #FFFFFF;
+            --shadow-inset: inset 2px 2px 5px #E2E8F0, inset -2px -2px 5px #FFFFFF;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg-primary: #0F172A;
+                --bg-secondary: #1E293B;
+                --text-primary: #F1F5F9;
+                --text-secondary: #94A3B8;
+                --accent: #818CF8;
+                --accent-light: #A5B4FC;
+                --success: #4ADE80;
+                --warning: #FBBF24;
+                --error: #EF4444;
+                --shadow-sm: 2px 2px 5px #0F172A, -2px -2px 5px #334155;
+                --shadow-md: 5px 5px 10px #000000, -5px -5px 10px #334155;
+                --shadow-lg: 8px 8px 15px #000000, -8px -8px 15px #334155;
+                --shadow-inset: inset 2px 2px 5px #0F172A, inset -2px -2px 5px #334155;
+            }
+        }
+
+        * {
+            transition: background-color 0.3s ease, color 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        body {
+            background-color: var(--bg-primary);
+            color: var(--text-primary);
+        }
+
+        .neumorphic-button {
+            box-shadow: var(--shadow-md);
+            border: none;
+            border-radius: 12px;
+            padding: 12px 24px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .neumorphic-button:hover {
+            box-shadow: var(--shadow-lg);
+            transform: translateY(-2px);
+        }
+
+        .neumorphic-button:active {
+            box-shadow: var(--shadow-inset);
+            transform: translateY(0);
+        }
+
+        .neumorphic-button-primary {
+            background: linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%);
+            color: var(--accent);
+        }
+
+        .neumorphic-button-accent {
+            background: linear-gradient(135deg, var(--accent) 0%, var(--accent-light) 100%);
+            color: white;
+        }
+
+        .neumorphic-card {
+            background-color: var(--bg-secondary);
+            border-radius: 20px;
+            box-shadow: var(--shadow-md);
+            padding: 24px;
+            transition: all 0.3s ease;
+        }
+
+        .neumorphic-card:hover {
+            box-shadow: var(--shadow-lg);
+        }
+
+        .neumorphic-input {
+            background-color: var(--bg-primary);
+            border: none;
+            border-radius: 12px;
+            padding: 12px 16px;
+            box-shadow: var(--shadow-inset);
+            color: var(--text-primary);
+            transition: all 0.2s ease;
+        }
+
+        .neumorphic-input:focus {
+            outline: none;
+            box-shadow: var(--shadow-inset), 0 0 0 3px var(--accent);
+            transform: scale(1.02);
+        }
+
+        .upload-zone {
+            border: 2px dashed var(--accent);
+            border-radius: 16px;
+            padding: 48px;
+            text-align: center;
+            background-color: var(--bg-primary);
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .upload-zone:hover {
+            background-color: var(--bg-secondary);
+            box-shadow: var(--shadow-md);
+        }
+
+        .upload-zone.drag-active {
+            background-color: var(--bg-secondary);
+            box-shadow: var(--shadow-lg);
+            border-color: var(--accent-light);
+        }
+
+        .progress-bar {
+            height: 8px;
+            border-radius: 4px;
+            background-color: var(--bg-primary);
+            box-shadow: var(--shadow-inset);
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, var(--accent) 0%, var(--accent-light) 100%);
+            border-radius: 4px;
+            transition: width 0.3s ease;
+        }
+
+        .quality-badge {
+            display: inline-block;
+            padding: 8px 16px;
+            border-radius: 12px;
+            font-weight: 600;
+            font-size: 14px;
+            box-shadow: var(--shadow-sm);
+            background: linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%);
+            color: var(--accent);
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .quality-badge:hover {
+            box-shadow: var(--shadow-md);
+            transform: translateY(-2px);
+        }
+
+        .quality-badge.active {
+            background: linear-gradient(135deg, var(--accent) 0%, var(--accent-light) 100%);
+            color: white;
+            box-shadow: var(--shadow-lg);
+        }
+
+        .theme-toggle {
+            position: fixed;
+            top: 24px;
+            right: 24px;
+            z-index: 50;
+        }
+
+        .job-item {
+            background-color: var(--bg-secondary);
+            border-radius: 16px;
+            padding: 16px;
+            margin-bottom: 12px;
+            box-shadow: var(--shadow-sm);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: all 0.3s ease;
+        }
+
+        .job-item:hover {
+            box-shadow: var(--shadow-md);
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 6px 12px;
+            border-radius: 8px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .status-badge.completed {
+            background-color: var(--success);
+            color: white;
+        }
+
+        .status-badge.processing {
+            background-color: var(--warning);
+            color: white;
+        }
+
+        .status-badge.error {
+            background-color: var(--error);
+            color: white;
+        }
+
+        .gradient-text {
+            background: linear-gradient(135deg, var(--accent) 0%, var(--accent-light) 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        @keyframes pulse-glow {
+            0%, 100% {
+                box-shadow: var(--shadow-md);
+            }
+            50% {
+                box-shadow: var(--shadow-lg), 0 0 20px rgba(102, 126, 234, 0.3);
+            }
+        }
+
+        .pulse-glow {
+            animation: pulse-glow 2s ease-in-out infinite;
+        }
+
+        @keyframes slide-up {
+            from {
+                opacity: 0;
+                transform: translateY(20px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .animate-slide-up {
+            animation: slide-up 0.5s ease-out;
+        }
+    </style>
+</head>
+<body class="font-sans">
+    <!-- Theme Toggle -->
+    <div class="theme-toggle">
+        <button id="themeToggle" class="neumorphic-button neumorphic-button-primary" onclick="toggleTheme()">
+            🌙 Dark Mode
+        </button>
+    </div>
+
+    <div class="min-h-screen p-6">
+        <!-- Header -->
+        <div class="max-w-4xl mx-auto mb-12 animate-slide-up">
+            <h1 class="text-5xl font-bold mb-2">
+                <span class="gradient-text">Upscale Video 4K</span>
+            </h1>
+            <p style="color: var(--text-secondary);">Enhance your videos and images with AI-powered upscaling</p>
+        </div>
+
+        <!-- Main Content -->
+        <div class="max-w-4xl mx-auto">
+            <!-- Plan Selection -->
+            <div class="neumorphic-card mb-8 animate-slide-up">
+                <h2 class="text-xl font-bold mb-4">Select Plan</h2>
+                <div class="flex gap-4 flex-wrap">
+                    <button class="neumorphic-button neumorphic-button-primary" onclick="selectPlan('free')">
+                        🆓 Free (HD)
+                    </button>
+                    <button class="neumorphic-button neumorphic-button-primary" onclick="selectPlan('pro')">
+                        ⭐ Pro (2K/4K)
+                    </button>
+                </div>
+            </div>
+
+            <!-- Upload Zone -->
+            <div class="neumorphic-card mb-8 animate-slide-up">
+                <h2 class="text-xl font-bold mb-6">Upload Media</h2>
+                <div id="uploadZone" class="upload-zone pulse-glow" ondrop="handleDrop(event)" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)">
+                    <div class="text-6xl mb-4">📁</div>
+                    <p class="text-lg font-semibold mb-2">Drag and drop your file here</p>
+                    <p style="color: var(--text-secondary);">Or click to browse</p>
+                    <input type="file" id="fileInput" hidden onchange="handleFileSelect(event)">
+                </div>
+            </div>
+
+            <!-- Quality Selection -->
+            <div class="neumorphic-card mb-8 animate-slide-up">
+                <h2 class="text-xl font-bold mb-4">Select Quality</h2>
+                <div class="flex gap-3 flex-wrap">
+                    <div class="quality-badge active" onclick="selectQuality(this, '2')">
+                        🎬 1080p
+                    </div>
+                    <div class="quality-badge" onclick="selectQuality(this, '4')">
+                        🎥 2K
+                    </div>
+                    <div class="quality-badge" onclick="selectQuality(this, '8')">
+                        📹 4K
+                    </div>
+                </div>
+            </div>
+
+            <!-- Progress -->
+            <div id="progressSection" class="neumorphic-card mb-8 hidden animate-slide-up">
+                <h2 class="text-xl font-bold mb-4">Processing...</h2>
+                <div class="progress-bar mb-2">
+                    <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+                </div>
+                <p id="progressText" style="color: var(--text-secondary); font-size: 14px;">0%</p>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="flex gap-4 mb-8 animate-slide-up">
+                <button id="uploadBtn" class="neumorphic-button neumorphic-button-accent flex-1" onclick="triggerUpload()">
+                    ⬆️ Upload & Upscale
+                </button>
+                <button class="neumorphic-button neumorphic-button-primary" onclick="resetForm()">
+                    🔄 Reset
+                </button>
+            </div>
+
+            <!-- Job History -->
+            <div class="neumorphic-card animate-slide-up">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-xl font-bold">Recent Jobs</h2>
+                    <span style="color: var(--text-secondary); font-size: 14px;">5 items</span>
+                </div>
+
+                <div id="jobsList">
+                    <!-- Sample Job Items -->
+                    <div class="job-item">
+                        <div>
+                            <p class="font-semibold">video_summer.mp4</p>
+                            <p style="color: var(--text-secondary); font-size: 14px;">1 hour ago • 2K • 892 MB</p>
+                        </div>
+                        <div class="flex gap-2 items-center">
+                            <span class="status-badge completed">✓ Done</span>
+                            <button class="neumorphic-button neumorphic-button-primary" style="padding: 8px 12px; font-size: 14px;">
+                                ⬇️ Download
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="job-item">
+                        <div>
+                            <p class="font-semibold">photo_vacation.jpg</p>
+                            <p style="color: var(--text-secondary); font-size: 14px;">30 min ago • HD • 2.5 MB</p>
+                        </div>
+                        <div class="flex gap-2 items-center">
+                            <span class="status-badge completed">✓ Done</span>
+                            <button class="neumorphic-button neumorphic-button-primary" style="padding: 8px 12px; font-size: 14px;">
+                                ⬇️ Download
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="job-item">
+                        <div>
+                            <p class="font-semibold">clip_vlog.mp4</p>
+                            <p style="color: var(--text-secondary); font-size: 14px;">5 min ago • 4K • Processing...</p>
+                        </div>
+                        <div class="flex gap-2 items-center">
+                            <span class="status-badge processing">⏳ Processing</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Delete Button -->
+                <button class="neumorphic-button neumorphic-button-primary w-full mt-4" onclick="deleteAllJobs()">
+                    🗑️ Delete All
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let selectedPlan = 'free';
+        let selectedQuality = '2';
+
+        function toggleTheme() {
+            const html = document.documentElement;
+            const isDark = html.style.colorScheme === 'dark';
+            html.style.colorScheme = isDark ? 'light' : 'dark';
+            document.getElementById('themeToggle').textContent = isDark ? '🌙 Dark Mode' : '☀️ Light Mode';
+            localStorage.setItem('theme', isDark ? 'light' : 'dark');
+        }
+
+        function selectPlan(plan) {
+            selectedPlan = plan;
+            console.log('Plan selected:', plan);
+        }
+
+        function selectQuality(element, quality) {
+            document.querySelectorAll('.quality-badge').forEach(el => el.classList.remove('active'));
+            element.classList.add('active');
+            selectedQuality = quality;
+            console.log('Quality selected:', quality);
+        }
+
+        function triggerUpload() {
+            document.getElementById('fileInput').click();
+        }
+
+        function handleFileSelect(event) {
+            const file = event.target.files[0];
+            if (file) {
+                console.log('File selected:', file.name);
+                showProgress();
+                simulateUpload();
+            }
+        }
+
+        function handleDragOver(event) {
+            event.preventDefault();
+            document.getElementById('uploadZone').classList.add('drag-active');
+        }
+
+        function handleDragLeave(event) {
+            document.getElementById('uploadZone').classList.remove('drag-active');
+        }
+
+        function handleDrop(event) {
+            event.preventDefault();
+            document.getElementById('uploadZone').classList.remove('drag-active');
+            const files = event.dataTransfer.files;
+            if (files.length > 0) {
+                console.log('File dropped:', files[0].name);
+                showProgress();
+                simulateUpload();
+            }
+        }
+
+        function showProgress() {
+            document.getElementById('progressSection').classList.remove('hidden');
+        }
+
+        function simulateUpload() {
+            let progress = 0;
+            const interval = setInterval(() => {
+                progress += Math.random() * 30;
+                if (progress > 100) progress = 100;
+                document.getElementById('progressFill').style.width = progress + '%';
+                document.getElementById('progressText').textContent = Math.floor(progress) + '%';
+                if (progress === 100) {
+                    clearInterval(interval);
+                    setTimeout(resetForm, 2000);
+                }
+            }, 500);
+        }
+
+        function resetForm() {
+            document.getElementById('progressSection').classList.add('hidden');
+            document.getElementById('progressFill').style.width = '0%';
+            document.getElementById('progressText').textContent = '0%';
+            document.getElementById('fileInput').value = '';
+        }
+
+        function deleteAllJobs() {
+            if (confirm('Delete all jobs?')) {
+                console.log('All jobs deleted');
+            }
+        }
+
+        // Initialize theme
+        const savedTheme = localStorage.getItem('theme') || 'light';
+        document.documentElement.style.colorScheme = savedTheme;
+        if (savedTheme === 'dark') {
+            document.getElementById('themeToggle').textContent = '☀️ Light Mode';
+        }
+    </script>
+</body>
+</html>
