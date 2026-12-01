@@ -36,6 +36,7 @@ def create_app() -> FastAPI:
         allow_credentials=settings.cors_credentials,
         allow_methods=settings.cors_methods,
         allow_headers=settings.cors_headers,
+        expose_headers=["content-disposition"],
     )
 
     # Middleware: Gzip compression
