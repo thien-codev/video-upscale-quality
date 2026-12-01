@@ -1,177 +1,238 @@
-# 🎥 AI Video Enhancer & Upscaler
+# 🚀 Upscale Video 4K - AI Image/Video Upscaling SaaS
 
-A **local-first, privacy-friendly AI video upscaling tool** built in Python.  
-Upscale videos to **1080p and 4K** using **Real-ESRGAN (AI)** with automatic fallback to **FSRCNN (CPU)**.
-
-No cloud. No uploads. Fully offline.
-
----
+Production-ready AI image and video upscaling platform with freemium model using Real-ESRGAN MLX, FastAPI, and Celery.
 
 ## ✨ Features
 
-### AI Upscaling
-- Real-ESRGAN for high-quality AI enhancement  
-- NVIDIA CUDA support  
-- Apple Silicon (MPS) support  
+- **Free Tier (HD)**: Upload and upscale images to 1280x720 without login
+- **Pro Tier (2K/4K)**: Authentication-based upscaling to 2560x1440 or 3840x2160
+- **Real-time Job Tracking**: Monitor upscaling progress in real-time
+- **Auto Cleanup**: Files automatically deleted after 24 hours
+- **Modern Web UI**: Beautiful responsive frontend with plan selection
+- **Background Processing**: Celery workers for async job processing
 
-### Smart Fallback
-- Automatically switches to OpenCV **FSRCNN** when no GPU (or no PyTorch) is available  
-- Works on CPU-only systems without configuration  
+## 📋 Prerequisites
 
-### 1080p → 4K Pipeline
-- AI upscale to 1080p  
-- High-quality **Lanczos interpolation** for 4K delivery  
+- **Python 3.11+** (tested on 3.15)
+- **Redis** (for Celery broker)
+- **PostgreSQL** (for job database)
 
-### Aspect Ratio Handling
-- Automatic **4:3 → 16:9** pillarboxing (and letterboxing for wider sources)  
-- Anamorphic sources (e.g. DVD 720x480) are shown at their correct display aspect  
-- Smart padding (no stretching or cropping)  
+## 🔧 Installation
 
-### Audio Preservation
-- Original audio stream is copied bit-for-bit into the upscaled video  
-- Frames are decoded and encoded through FFmpeg, so frame rate and A/V sync are preserved exactly  
+### 1. Install System Dependencies
 
-### Local & Offline
-- No uploads  
-- No server-side processing  
-- No data leaves your machine  
-
----
-
-## 🖥 Platform & Hardware Support
-
-### Operating Systems
-- macOS (Intel & Apple Silicon)  
-- Linux  
-- Windows  
-
-### Acceleration Backends
-
-| Hardware | Backend | Status |
-|--------|--------|--------|
-| NVIDIA GPU | CUDA | Real-ESRGAN |
-| Apple Silicon (M1–M3) | MPS | Real-ESRGAN |
-| CPU-only | OpenCV FSRCNN | Fallback |
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-- **Python 3.9+**  
-- **FFmpeg** (must be available in PATH)  
-
----
-
-### Install FFmpeg
-
-#### macOS
+**macOS:**
 ```bash
-brew install ffmpeg
+# Install Redis
+brew install redis
+
+# Install PostgreSQL (if not already installed)
+brew install postgresql
+
+# Start PostgreSQL
+brew services start postgresql
 ```
 
-#### Linux
+**Linux:**
 ```bash
-sudo apt install ffmpeg
+sudo apt install redis-server postgresql postgresql-contrib
 ```
 
-#### Windows
-Download from: [https://ffmpeg.org/download.html](https://ffmpeg.org/download.html)  
-Ensure `ffmpeg` is added to PATH.
-
----
-
-## 📦 Installation
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/thien-codev/video-upscale-quality.git
-   cd video-upscale-quality
-   ```
-
-2. **Install dependencies**
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-   CPU-only machines can skip the PyTorch lines in `requirements.txt`; the script
-   falls back to FSRCNN automatically when PyTorch is not installed.
-
-3. **Download model weights**
-
-   **AI Upscaling (GPU, recommended)**  
-   Place either file in the project root (or in `weights/`), or point to it with `--weights`:
-   - [`RealESRGAN_x4plus.pth`](https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth) (official)
-   - `RealESRGAN_x4.pth` (ai-forever re-upload)
-
-   **CPU Fallback**  
-   ```bash
-   curl -L -o models/FSRCNN_x3.pb https://github.com/Saafke/FSRCNN_Tensorflow/raw/master/models/FSRCNN_x3.pb
-   ```
-
----
-
-## 🛠 Usage
+### 2. Setup Python Virtual Environment
 
 ```bash
-# 1080p master + 4K delivery, next to the input file
-python upscale_video.py my_video.mp4
+cd packages/backend
 
-# Choose output paths
-python upscale_video.py my_video.mp4 -o master_1080p.mp4 --output-4k delivery_4k.mp4
+# Create venv
+python3 -m venv venv
+source venv/bin/activate
 
-# 1080p only
-python upscale_video.py my_video.mp4 --no-4k
+# Install dependencies
+pip install -r requirements.txt
 
-# Only the Lanczos 4K step, from an existing 1080p file
-python upscale_video.py master_1080p.mp4 --only-4k -o delivery_4k.mp4
-
-# Force a backend, tune the encoder
-python upscale_video.py my_video.mp4 --device cpu --crf 20 --preset slow
+# Install Real-ESRGAN MLX
+cd ../..
+pip install -e ./realesrgan-mlx
 ```
 
-Run `python upscale_video.py --help` for all options.
+### 3. Setup Database
 
-| Option | Default | Description |
-|--------|---------|-------------|
-| `-o, --output` | `<input>_1080p.mp4` | 1080p output path (4K path when using `--only-4k`) |
-| `--output-4k` | `<input>_4k.mp4` | 4K output path |
-| `--no-4k` | off | Skip the 4K delivery file |
-| `--only-4k` | off | Skip AI upscaling; Lanczos-scale the input to 4K |
-| `--device` | `auto` | `auto`, `cuda`, `mps` (Real-ESRGAN) or `cpu` (FSRCNN) |
-| `--weights` | auto-detect | Real-ESRGAN `.pth` file |
-| `--fsrcnn-model` | `models/FSRCNN_x3.pb` | FSRCNN model for the CPU path |
-| `--crf` | `18` | x264 quality (lower = better, larger file) |
-| `--preset` | `medium` | x264 speed preset |
+```bash
+# Create PostgreSQL user and database
+createuser upscale -P  # Set password to: password
+createdb upscale -O upscale
+```
 
-### Output
-- AI-enhanced 1080p master (H.264, `yuv420p`, original audio copied)
-- 4K delivery file (Lanczos upscale of the master)
-- Exact source frame rate and frame count preserved
+### 4. Create Environment File
+
+Create `.env` in project root:
+
+```bash
+# Database
+DATABASE_URL=postgresql+psycopg2://upscale:password@localhost:5432/upscale
+
+# Redis & Celery
+REDIS_URL=redis://localhost:6379/0
+CELERY_BROKER_URL=redis://localhost:6379/0
+CELERY_RESULT_BACKEND_URL=redis://localhost:6379/0
+
+# File Storage
+TEMP_DIR=/tmp/upscale/jobs
+FILE_RETENTION_HOURS=24
+
+# API
+JWT_SECRET=your-secret-key-change-in-production
+LOG_LEVEL=INFO
+PORT=5001
+```
+
+## 🚀 Running the Project
+
+### Quick Start (3 terminals)
+
+**Terminal 1: Start Redis**
+```bash
+redis-server
+```
+
+**Terminal 2: Start Backend**
+```bash
+cd packages/backend
+source venv/bin/activate
+python -m uvicorn src.main:app --host 0.0.0.0 --port 5001 --reload
+```
+
+**Terminal 3: Start Celery Worker**
+```bash
+cd packages/backend
+source venv/bin/activate
+celery -A src.celery_app worker --loglevel=info
+```
+
+**Terminal 4: Start Frontend (optional)**
+```bash
+cd packages/frontend
+python3 -m http.server 8000
+```
+
+**Then open:**
+```bash
+# Option 1: Direct file
+open packages/frontend/index.html
+
+# Option 2: Local server
+open http://localhost:8000
+```
+
+## 📸 Testing the Application
+
+### Free Tier (No Login Required)
+
+1. Select 🆓 **Free** (HD option)
+2. Upload an image file
+3. Click "Create Upscaling Job"
+4. Watch progress in real-time
+5. Click "Download" when complete
+
+### Pro Tier (Requires Login)
+
+1. Select ⭐ **Pro** (2K/4K options)
+2. Try to upload → Redirected to login
+3. Use test credentials:
+   - Email: `test@example.com`
+   - Password: `TestPassword123`
+4. Upload and upscale to 2K/4K
+5. Download result
+
+### Monitor Celery Worker
+
+Watch Terminal 3 output:
+```
+Received task: src.workers.process_image_upscale
+Starting image upscaling job: [job-id]
+Image upscaling completed: [job-id]
+```
+
+## 🐛 Troubleshooting
+
+### Redis Not Running
+```bash
+redis-cli ping  # Should return: PONG
+redis-server    # Start if not running
+```
+
+### Database Connection Error
+```bash
+psql -U upscale -d upscale  # Test connection
+brew services start postgresql  # Start if needed
+```
+
+### Celery Tasks Not Processing
+```bash
+pkill -f celery          # Kill old processes
+# Then restart worker with debug logs
+celery -A src.celery_app worker --loglevel=debug
+```
+
+### Upload Failing with 500 Error
+1. Check backend terminal for error logs
+2. Verify Redis: `redis-cli ping`
+3. Verify Celery worker is running
+4. Create temp dir: `mkdir -p /tmp/upscale/jobs`
+
+## 📁 Project Structure
+
+```
+upscale_video_4k/
+├── packages/
+│   ├── backend/          # FastAPI server
+│   │   ├── src/
+│   │   │   ├── routes/   # API endpoints
+│   │   │   ├── processors/  # Upscaling abstraction
+│   │   │   └── workers.py   # Celery tasks
+│   │   └── requirements.txt
+│   └── frontend/         # HTML/JS UI
+│       └── index.html
+├── scripts/
+│   ├── image/            # Image upscaling scripts
+│   └── video/            # Video upscaling scripts
+├── realesrgan-mlx/       # Real-ESRGAN MLX submodule
+└── README.md
+```
+
+## 🔌 API Endpoints
+
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| POST | `/api/v1/auth/register` | ❌ | Register user |
+| POST | `/api/v1/auth/login` | ❌ | Login user |
+| POST | `/api/v1/jobs` | ⭐ | Create upscaling job |
+| GET | `/api/v1/jobs` | ✅ | List user's jobs |
+| GET | `/api/v1/jobs/{id}` | ⭐ | Get job status |
+| GET | `/api/v1/jobs/{id}/download` | ✅ | Download result |
+
+**Legend:** ❌ = Optional, ✅ = Required, ⭐ = Required for Pro tier only
+
+## 📊 Database Schema
+
+**Key Tables:**
+- `users` - User accounts
+- `processing_jobs` - Upscaling jobs  
+- `job_events` - Job progress events
+
+## 🎯 Roadmap (Phase 3+)
+
+- [ ] WebSocket real-time updates
+- [ ] Stripe payment integration
+- [ ] Subscription enforcement
+- [ ] Face enhancement & denoising
+- [ ] Video upscaling support
+- [ ] Mobile native apps
+
+## 📝 License
+
+MIT License
 
 ---
 
-## 📚 Python Dependencies
-- `numpy`, `ffmpeg-python`, `tqdm`, `Pillow`
-- `opencv-contrib-python` (the *contrib* build is required for FSRCNN; do not install plain `opencv-python` alongside it)
-- `torch`, `torchvision` (GPU path only)
-- [`ai-forever/Real-ESRGAN`](https://github.com/ai-forever/Real-ESRGAN) with `huggingface-hub<0.26` (GPU path only)
-
----
-
-## ⚙️ Processing Notes
-- GPU acceleration is auto-detected at runtime (`--device` overrides it)
-- FSRCNN fallback is used automatically if no GPU or no PyTorch is available
-- Sources already at 1080p or higher are better served by `--only-4k`
-- Optimized for long-form and archival video processing
-
-### Suitable for
-- Old SD footage
-- Personal media restoration
-- Content remastering
-- Offline processing pipelines
-
----
-
-## 📄 License
-MIT License  
-See the [LICENSE](LICENSE) file for details.
+**Happy Upscaling!** 🎉

@@ -411,7 +411,10 @@
         <!-- Jobs Tab -->
         <div id="jobs" class="tab-content">
             <div id="jobsAlert"></div>
-            <button onclick="loadJobs()" style="margin-bottom: 20px;">🔄 Refresh Jobs</button>
+            <div style="display: flex; gap: 10px; margin-bottom: 20px;">
+                <button onclick="loadJobs()">🔄 Refresh Jobs</button>
+                <button onclick="deleteAllJobs()" style="background: #dc3545;">🗑️ Delete All</button>
+            </div>
             <div id="jobsList"></div>
         </div>
     </div>
@@ -693,6 +696,7 @@
                                 ${job.status === 'completed' && job.output_file_path ? `
                                     <button onclick="downloadJob('${job.id}')">⬇️ Download</button>
                                 ` : ''}
+                                <button onclick="deleteJob('${job.id}')" style="background: #dc3545;">🗑️ Delete</button>
                             </div>
                         </div>
                     `;
@@ -721,8 +725,81 @@
 
                 if (!res.ok) throw new Error('Download failed');
 
-                // For now, just show info
-                showAlert('jobsAlert', '✅ Download endpoint working!', 'success');
+                // Get filename from response headers or use default
+                const contentDisposition = res.headers.get('content-disposition');
+                let filename = 'upscaled_image.png';
+                if (contentDisposition) {
+                    const match = contentDisposition.match(/filename[^;=\n]*=(?:(['"]).*?\1|[^;\n]*)/);
+                    if (match) filename = match[0].split('=')[1].replace(/['"]/g, '');
+                }
+
+                // Download file
+                const blob = await res.blob();
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                window.URL.revokeObjectURL(url);
+                a.remove();
+
+                showAlert('jobsAlert', '✅ Downloading ' + filename, 'success');
+            } catch (err) {
+                showAlert('jobsAlert', '❌ ' + err.message, 'error');
+            }
+        }
+
+        async function deleteJob(jobId) {
+            if (!token) {
+                showAlert('jobsAlert', 'Please login first', 'error');
+                return;
+            }
+
+            if (!confirm('Delete this job and its files? This cannot be undone.')) {
+                return;
+            }
+
+            try {
+                const res = await fetch(`${API}/api/v1/jobs/${jobId}`, {
+                    method: 'DELETE',
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+
+                if (!res.ok) throw new Error('Delete failed');
+
+                showAlert('jobsAlert', '✅ Job deleted successfully', 'success');
+                await loadJobs();  // Refresh job list
+            } catch (err) {
+                showAlert('jobsAlert', '❌ ' + err.message, 'error');
+            }
+        }
+
+        async function deleteAllJobs() {
+            if (!token) {
+                showAlert('jobsAlert', 'Please login first', 'error');
+                return;
+            }
+
+            if (!confirm('⚠️ Delete ALL jobs and their files? This cannot be undone!')) {
+                return;
+            }
+
+            if (!confirm('Are you absolutely sure? This will delete everything.')) {
+                return;
+            }
+
+            try {
+                const res = await fetch(`${API}/api/v1/jobs`, {
+                    method: 'DELETE',
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+
+                if (!res.ok) throw new Error('Delete all failed');
+
+                const data = await res.json();
+                showAlert('jobsAlert', `✅ Deleted ${data.deleted_count} job(s)`, 'success');
+                await loadJobs();  // Refresh job list
             } catch (err) {
                 showAlert('jobsAlert', '❌ ' + err.message, 'error');
             }

@@ -10,6 +10,7 @@ from .db import SessionLocal
 from .models import ProcessingJob, JobEvent
 from .config import get_settings
 from .processors.local import LocalImageUpscaler, LocalVideoUpscaler
+from .processors.base import ImageUpscaleConfig, VideoUpscaleConfig
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -80,10 +81,18 @@ def process_image_upscale(self, job_id: str):
         if not capabilities.is_available:
             raise Exception("Image upscaler is not available")
 
-        # Create output path
+        # Create output path with resolution suffix using original filename
         input_path = Path(job.input_file_path)
         output_dir = input_path.parent
-        output_filename = f"{input_path.stem}_upscaled_{job.config['scale']}x{input_path.suffix}"
+
+        # Use original uploaded filename, not temp filename
+        original_filename = Path(job.input_filename)
+
+        # Map scale to resolution suffix
+        scale = job.config.get('scale', 4)
+        resolution_suffix = {2: '_hd', 4: '_2k', 8: '_4k'}.get(scale, '_upscaled')
+
+        output_filename = f"{original_filename.stem}{resolution_suffix}{original_filename.suffix}"
         output_path = output_dir / output_filename
 
         # Upscale with progress callback
@@ -92,10 +101,16 @@ def process_image_upscale(self, job_id: str):
             db.commit()
             publish_job_event(job_id_uuid, 'progress', progress=progress)
 
+        # Convert dict config to ImageUpscaleConfig object
+        config = ImageUpscaleConfig(
+            scale_factor=job.config.get('scale', 4),
+            denoise_strength=job.config.get('denoise_strength', 0.0)
+        )
+
         result = upscaler.upscale(
             input_path=input_path,
             output_path=output_path,
-            config=job.config,  # This will need to be converted to ImageUpscaleConfig
+            config=config,
             progress_callback=progress_callback,
         )
 
@@ -188,13 +203,20 @@ def process_video_upscale(self, job_id: str):
         if not capabilities.is_available:
             raise Exception("Video upscaler is not available")
 
-        # Create output paths
+        # Create output paths with resolution suffix using original filename
         input_path = Path(job.input_file_path)
         output_dir = input_path.parent
-        base_name = f"{input_path.stem}_upscaled_{job.config['scale']}x"
 
-        output_1080p = output_dir / f"{base_name}_1080p{input_path.suffix}"
-        output_4k = output_dir / f"{base_name}_4k{input_path.suffix}"
+        # Use original uploaded filename, not temp filename
+        original_filename = Path(job.input_filename)
+
+        # Map scale to resolution suffix
+        scale = job.config.get('scale', 4)
+        resolution_suffix = {2: '_hd', 4: '_2k', 8: '_4k'}.get(scale, '_upscaled')
+        base_name = f"{original_filename.stem}{resolution_suffix}"
+
+        output_1080p = output_dir / f"{base_name}_1080p{original_filename.suffix}"
+        output_4k = output_dir / f"{base_name}_4k{original_filename.suffix}"
 
         # Upscale with progress callback
         def progress_callback(progress: int):
@@ -202,11 +224,17 @@ def process_video_upscale(self, job_id: str):
             db.commit()
             publish_job_event(job_id_uuid, 'progress', progress=progress)
 
+        # Convert dict config to VideoUpscaleConfig object
+        config = VideoUpscaleConfig(
+            scale_factor=job.config.get('scale', 4),
+            denoise_strength=job.config.get('denoise_strength', 0.0)
+        )
+
         result = upscaler.upscale(
             input_path=input_path,
             output_1080p=output_1080p,
             output_4k=output_4k,
-            config=job.config,
+            config=config,
             progress_callback=progress_callback,
         )
 

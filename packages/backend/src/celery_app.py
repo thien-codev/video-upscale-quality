@@ -28,6 +28,9 @@ celery_app.conf.update(
     result_expires=3600,  # Expire results after 1 hour
 )
 
+# Import tasks so they're registered
+from . import workers, tasks  # noqa: F401, E402
+
 
 @celery_app.task(bind=True)
 def debug_task(self):
