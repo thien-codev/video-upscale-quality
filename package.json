@@ -17,6 +17,6 @@
     "ps": "docker-compose ps"
   },
   "workspaces": [
-    "packages/*"
+    "packages/frontend"
   ]
 }

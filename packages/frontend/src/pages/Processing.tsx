@@ -1,0 +1,110 @@
+import React, { useState, useEffect } from 'react';
+import { Header, Button, ProgressBar } from '../components';
+import { theme } from '../theme';
+import { Job } from '../services/api';
+
+interface ProcessingProps {
+  onNavigate: (page: string) => void;
+  currentJob: Job | null;
+}
+
+export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob }) => {
+  const [progress, setProgress] = useState(currentJob?.progress_percentage || 0);
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    if (!currentJob) return;
+
+    setProgress(currentJob.progress_percentage);
+
+    const timer = setInterval(() => {
+      setElapsed((e) => e + 1);
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [currentJob]);
+
+  const steps = ['Queued', 'Analyzing input', 'Denoising', 'Upscaling', 'Face enhancement', 'Encoding output'];
+  const currentStep = Math.floor((progress || 0) / 15);
+
+  if (!currentJob) {
+    return (
+      <div style={{ padding: theme.spacing.xxxl, textAlign: 'center' }}>
+        <p>No job in progress. <a onClick={() => onNavigate('home')} style={{cursor: 'pointer'}}>Go back home</a></p>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
+      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} onNavigate={onNavigate} />
+
+      <main style={{ maxWidth: '760px', width: '100%', margin: '0 auto', padding: `64px ${theme.spacing.xxxl}`, boxSizing: 'border-box' }}>
+        <div style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '14px', letterSpacing: '.08em', textTransform: 'uppercase', color: '#416180' }}>
+          Processing · {currentJob.input_filename}
+        </div>
+
+        <h2 style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '44px', margin: `${theme.spacing.md} 0 ${theme.spacing.xxxl}` }}>
+          Enhancing your file
+        </h2>
+
+        <ProgressBar percentage={progress} />
+
+        <div style={{ fontFamily: theme.fonts.mono, fontSize: '12px', color: theme.colors.textMuted, marginTop: theme.spacing.md, marginBottom: `${theme.spacing.xxxl} * 1.75` }}>
+          Progress: {Math.round(progress)}% · Elapsed: {elapsed}s · Status: {currentJob.status}
+        </div>
+
+        {/* Steps */}
+        <div style={{ borderTop: `1px solid ${theme.colors.border}` }}>
+          {steps.map((step, index) => (
+            <div
+              key={step}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: theme.spacing.lg,
+                padding: `${theme.spacing.lg} 0`,
+                borderBottom: `1px solid ${theme.colors.border}`,
+                color: index < currentStep ? theme.colors.text : theme.colors.textLight,
+                opacity: index > currentStep ? 0.5 : 1,
+              }}
+            >
+              <span
+                style={{
+                  width: '12px',
+                  height: '12px',
+                  border: `1px solid ${theme.colors.primary}`,
+                  borderRadius: '2px',
+                  background: index < currentStep ? theme.colors.primary : 'transparent',
+                }}
+              />
+              <span style={{ flex: 1 }}>{step}</span>
+              <span style={{ fontFamily: theme.fonts.mono, fontSize: '12px' }}>
+                {index < currentStep ? 'Done' : index === currentStep ? 'Processing...' : 'Waiting'}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {/* Error state if failed */}
+        {currentJob.status === 'failed' && (
+          <div style={{ marginTop: theme.spacing.xxxl, border: `1px solid ${theme.colors.error}`, padding: `${theme.spacing.lg} ${theme.spacing.md}`, fontSize: '14px', color: theme.colors.error }}>
+            <strong style={{ fontWeight: 600 }}>Error</strong> · {currentJob.error_message || 'Unknown error'}
+            <div style={{ marginTop: theme.spacing.md }}>
+              <Button variant="secondary" size="sm" onClick={() => onNavigate('workspace')}>
+                Retry
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Actions */}
+        <div style={{ display: 'flex', gap: theme.spacing.md, marginTop: `${theme.spacing.xxxl} * 1.75` }}>
+          <Button variant="secondary" onClick={() => onNavigate('home')}>
+            Cancel
+          </Button>
+        </div>
+      </main>
+    </div>
+  );
+};

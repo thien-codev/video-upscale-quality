@@ -18,6 +18,9 @@ from .base import (
 
 logger = logging.getLogger(__name__)
 
+# Increase PIL's max image pixel limit for large upscaled images
+Image.MAX_IMAGE_PIXELS = 500000000  # 500 megapixels
+
 
 class LocalImageUpscaler(ImageUpscaleProvider):
     """
