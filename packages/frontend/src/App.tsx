@@ -45,16 +45,18 @@ function App() {
   };
 
   const handleUpload = (file: File) => {
-    if (!state.isAuthenticated) {
-      // Not logged in, show sign in first
-      setState((prev) => ({ ...prev, currentPage: 'signin' }));
-      return;
-    }
+    // Allow upload without login - only require login when processing
     setState((prev) => ({ ...prev, uploadedFile: file, currentPage: 'workspace' }));
   };
 
   const handleStartProcessing = async () => {
     if (!state.uploadedFile) return;
+
+    // Require login to process
+    if (!state.isAuthenticated) {
+      navigate('signin');
+      return;
+    }
 
     try {
       navigate('processing');

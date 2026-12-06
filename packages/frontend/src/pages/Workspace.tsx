@@ -40,10 +40,11 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
   const updateImageBounds = React.useCallback(() => {
     const img = imageRef.current;
-    if (!img) return;
+    const container = previewRef.current;
+    if (!img || !container) return;
 
     try {
-      // Calculate ACTUAL visible image (accounting for objectFit: 'contain')
+      // Get base visible image size (without zoom)
       const naturalWidth = img.naturalWidth;
       const naturalHeight = img.naturalHeight;
       const displayedWidth = img.width;
@@ -54,24 +55,48 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       const imgAspect = naturalHeight / naturalWidth;
       const containerAspect = displayedHeight / displayedWidth;
 
-      let visibleWidth, visibleHeight, offsetLeft, offsetTop;
+      let baseVisibleWidth, baseVisibleHeight, baseOffsetLeft, baseOffsetTop;
 
       if (imgAspect > containerAspect) {
         // Portrait: image taller than container
-        visibleHeight = displayedHeight;
-        visibleWidth = visibleHeight / imgAspect;
-        offsetLeft = (displayedWidth - visibleWidth) / 2;
-        offsetTop = 0;
+        baseVisibleHeight = displayedHeight;
+        baseVisibleWidth = baseVisibleHeight / imgAspect;
+        baseOffsetLeft = (displayedWidth - baseVisibleWidth) / 2;
+        baseOffsetTop = 0;
       } else {
         // Landscape: image wider or equal
-        visibleWidth = displayedWidth;
-        visibleHeight = visibleWidth * imgAspect;
-        offsetTop = (displayedHeight - visibleHeight) / 2;
-        offsetLeft = 0;
+        baseVisibleWidth = displayedWidth;
+        baseVisibleHeight = baseVisibleWidth * imgAspect;
+        baseOffsetTop = (displayedHeight - baseVisibleHeight) / 2;
+        baseOffsetLeft = 0;
       }
 
-      console.log('Actual Image Height:', visibleHeight);
-      console.log('Actual Image Width:', visibleWidth);
+      // Get container size to clamp bounds
+      const containerRect = container.getBoundingClientRect();
+
+      // Apply zoom scaling to get actual visible bounds
+      const zoomScale = zoom / 100;
+      let visibleWidth = baseVisibleWidth * zoomScale;
+      let visibleHeight = baseVisibleHeight * zoomScale;
+
+      // Clamp to container size - slider should not go beyond visible frame
+      visibleWidth = Math.min(visibleWidth, containerRect.width);
+      visibleHeight = Math.min(visibleHeight, containerRect.height);
+
+      // Apply pan offset
+      let offsetLeft = baseOffsetLeft + panX;
+      let offsetTop = baseOffsetTop + panY;
+
+      // Clamp offsets so bounds stay within container
+      offsetLeft = Math.max(-baseVisibleWidth * (zoomScale - 1), Math.min(containerRect.width - visibleWidth, offsetLeft));
+      offsetTop = Math.max(-baseVisibleHeight * (zoomScale - 1), Math.min(containerRect.height - visibleHeight, offsetTop));
+
+      console.log('=== BOUNDS DEBUG ===');
+      console.log('isFullscreen:', isFullscreen);
+      console.log('img.width:', displayedWidth, 'img.height:', displayedHeight);
+      console.log('containerRect.width:', containerRect.width, 'containerRect.height:', containerRect.height);
+      console.log('baseVisible.width:', baseVisibleWidth, 'baseVisible.height:', baseVisibleHeight);
+      console.log('FINAL - width:', visibleWidth, 'height:', visibleHeight, 'left:', offsetLeft, 'top:', offsetTop);
 
       setImageBounds({
         top: offsetTop,
@@ -82,7 +107,21 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     } catch (e) {
       console.error('Error:', e);
     }
-  }, []);
+  }, [zoom, panX, panY]);
+
+  React.useEffect(() => {
+    // Recalculate bounds when fullscreen changes (container size changes)
+    // Also reset dragging state to avoid frozen slider
+    setIsDraggingSlider(false);
+    setIsDraggingPan(false);
+
+    // Use timeout to ensure DOM is fully laid out
+    const timer = setTimeout(() => {
+      console.log('Fullscreen changed, recalculating bounds');
+      updateImageBounds();
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [isFullscreen, updateImageBounds]);
 
   React.useEffect(() => {
     updateImageBounds();
@@ -341,8 +380,22 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     width: '100%',
                     height: '100%',
                     overflow: 'hidden',
+                    border: `2px solid rgba(100, 150, 200, 0.3)`,
                   }}
                 >
+                {/* Visual frame indicator showing slider bounds */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: `${imageBounds.top}px`,
+                    left: `${imageBounds.left}px`,
+                    width: `${imageBounds.width}px`,
+                    height: `${imageBounds.height}px`,
+                    border: `1px dashed rgba(100, 200, 100, 0.5)`,
+                    pointerEvents: 'none',
+                    zIndex: 5,
+                  }}
+                />
                   {/* Transform wrapper - moves with zoom/pan */}
                   <div
                     style={{
@@ -359,12 +412,15 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                       ref={imageRef}
                       src={originalImageUrl}
                       alt="Original"
+                      draggable={false}
                       style={{
                         position: 'absolute',
                         inset: 0,
                         width: '100%',
                         height: '100%',
                         objectFit: 'contain',
+                        userSelect: 'none',
+                        WebkitUserDrag: 'none',
                       }}
                       onLoad={updateImageBounds}
                     />
@@ -373,6 +429,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     <img
                       src={originalImageUrl}
                       alt="Enhanced"
+                      draggable={false}
                       style={{
                         position: 'absolute',
                         inset: 0,
@@ -380,6 +437,8 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                         height: '100%',
                         objectFit: 'contain',
                         clipPath: `inset(0 0 0 ${sliderPosition}%)`,
+                        userSelect: 'none',
+                        WebkitUserDrag: 'none',
                       }}
                     />
                   </div>
@@ -645,8 +704,22 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 width: '100%',
                 height: '100%',
                 overflow: 'hidden',
+                border: `2px solid rgba(100, 150, 200, 0.3)`,
               }}
             >
+            {/* Visual frame indicator showing slider bounds */}
+            <div
+              style={{
+                position: 'absolute',
+                top: `${imageBounds.top}px`,
+                left: `${imageBounds.left}px`,
+                width: `${imageBounds.width}px`,
+                height: `${imageBounds.height}px`,
+                border: `1px dashed rgba(100, 200, 100, 0.5)`,
+                pointerEvents: 'none',
+                zIndex: 5,
+              }}
+            />
               {/* Transform wrapper - moves with zoom/pan */}
               <div
                 style={{
@@ -662,12 +735,15 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 <img
                   src={originalImageUrl}
                   alt="Original"
+                  draggable={false}
                   style={{
                     position: 'absolute',
                     inset: 0,
                     width: '100%',
                     height: '100%',
                     objectFit: 'contain',
+                    userSelect: 'none',
+                    WebkitUserDrag: 'none',
                   }}
                 />
 
@@ -675,6 +751,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 <img
                   src={originalImageUrl}
                   alt="Enhanced"
+                  draggable={false}
                   style={{
                     position: 'absolute',
                     inset: 0,
@@ -682,6 +759,8 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     height: '100%',
                     objectFit: 'contain',
                     clipPath: `inset(0 0 0 ${sliderPosition}%)`,
+                    userSelect: 'none',
+                    WebkitUserDrag: 'none',
                   }}
                 />
               </div>
