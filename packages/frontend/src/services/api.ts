@@ -62,11 +62,12 @@ export const authAPI = {
 
 // Jobs API
 export const jobsAPI = {
-  createJob: async (file: File, scale: string = '4x', denoise: number = 40, sharpen: number = 30, faceEnhance: boolean = false, format: string = 'PNG'): Promise<CreateJobResponse> => {
+  createJob: async (file: File, scale: string = '4x', denoise: number = 40, sharpening: number = 30, faceEnhance: boolean = false, format: string = 'PNG'): Promise<CreateJobResponse> => {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('scale', scale.replace('x', ''));
     formData.append('denoise', denoise.toString());
+    formData.append('sharpening', sharpening.toString());
     formData.append('face_enhance_enabled', faceEnhance ? 'true' : 'false');
 
     const response = await fetch(`${API_URL}/jobs`, {

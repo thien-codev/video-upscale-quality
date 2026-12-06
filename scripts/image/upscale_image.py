@@ -6,11 +6,11 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageEnhance
 
 
-def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int = 256, denoise_strength: float = 0.5) -> None:
-    """Upscale a single image using Real-ESRGAN MLX."""
+def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int = 256, denoise_strength: float = 0.5, sharpening: float = 0.0) -> None:
+    """Upscale a single image using Real-ESRGAN MLX with optional sharpening."""
 
     print(f"🖼️  Upscaling image: {input_path}")
 
@@ -67,6 +67,13 @@ def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int
         upscaled_img = upscaled_img.resize((target_width, target_height), Image.Resampling.LANCZOS)
         print(f"📉 Downscaled to 3x")
 
+    # Apply sharpening if requested (slider 0-100 → factor 1.0-2.0)
+    if sharpening > 0:
+        sharpening_factor = 1.0 + (sharpening / 100.0)
+        print(f"🔆 Applying sharpening (factor: {sharpening_factor:.2f})...")
+        enhancer = ImageEnhance.Sharpness(upscaled_img)
+        upscaled_img = enhancer.enhance(sharpening_factor)
+
     # Save
     output_path.parent.mkdir(parents=True, exist_ok=True)
     upscaled_img.save(output_path, quality=95)
@@ -85,6 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scale", type=int, default=4, choices=[2, 3, 4], help="Upscale factor (2x, 3x, or 4x)")
     parser.add_argument("--tile", type=int, default=256, help="Tile size for processing")
     parser.add_argument("--denoise-strength", type=float, default=0.5, help="Denoise strength (0=max, 1=preserve noise)")
+    parser.add_argument("--sharpening", type=float, default=0.0, help="Sharpening strength (0-100, 0=none, 100=max)")
 
     args = parser.parse_args(argv)
 
@@ -94,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
 
     output_path = args.output or input_path.with_stem(f"{input_path.stem}_{args.scale}x")
 
-    upscale_image(input_path, output_path, args.scale, args.tile, args.denoise_strength)
+    upscale_image(input_path, output_path, args.scale, args.tile, args.denoise_strength, args.sharpening)
     return 0
 
 

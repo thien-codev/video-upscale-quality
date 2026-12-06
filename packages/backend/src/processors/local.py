@@ -82,6 +82,7 @@ class LocalImageUpscaler(ImageUpscaleProvider):
                 "--scale", str(config.scale_factor),
                 "--tile", str(config.tile_size),
                 "--denoise-strength", str(config.denoise_strength),
+                "--sharpening", str(config.sharpening),
             ]
 
             logger.info(f"Starting image upscaling: {' '.join(cmd)}")

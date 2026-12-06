@@ -107,7 +107,8 @@ def process_image_upscale(self, job_id: str):
         # Convert dict config to ImageUpscaleConfig object
         config = ImageUpscaleConfig(
             scale_factor=job.config.get('scale', 4),
-            denoise_strength=job.config.get('denoise_strength', 0.0)
+            denoise_strength=job.config.get('denoise_strength', 0.0),
+            sharpening=job.config.get('sharpening', 0.0)
         )
 
         result = upscaler.upscale(

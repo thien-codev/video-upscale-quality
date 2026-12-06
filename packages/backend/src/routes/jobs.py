@@ -61,6 +61,7 @@ async def create_job(
     file: UploadFile = File(...),
     scale: int = Form(4),
     denoise: int = Form(0),  # 0-100 slider value
+    sharpening: int = Form(0),  # 0-100 slider value
     face_enhance_enabled: bool = Form(False),
     db: Session = Depends(get_db),
 ):
@@ -75,7 +76,7 @@ async def create_job(
     user_id: Optional[UUID] = None
     auth_header = request.headers.get("authorization")
 
-    logger.info(f"Job creation: scale={scale}, denoise={denoise}, auth_header={'YES' if auth_header else 'NO'}")
+    logger.info(f"Job creation: scale={scale}, denoise={denoise}, sharpening={sharpening}, auth_header={'YES' if auth_header else 'NO'}")
 
     if auth_header:
         try:
@@ -155,6 +156,7 @@ async def create_job(
         # Scale: 0=max denoise, 100=no denoise, so invert: 100-x/100
         denoise_strength = 1.0 - (denoise / 100.0)
         logger.info(f"Denoise slider: {denoise} → strength: {denoise_strength:.2f}")
+        logger.info(f"Sharpening slider: {sharpening}")
 
         job = ProcessingJob(
             user_id=user_id,
@@ -167,6 +169,7 @@ async def create_job(
                 "scale": resolution_map.get(scale, 4),
                 "target_resolution": {2: "1280x720", 3: "2560x1440", 4: "2560x1440"}.get(scale, "2560x1440"),
                 "denoise_strength": denoise_strength,
+                "sharpening": sharpening,
             },
             selected_enhancements={
                 "denoise": denoise > 0,

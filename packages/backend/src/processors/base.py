@@ -21,6 +21,7 @@ class ImageUpscaleConfig:
     scale_factor: int  # 2, 4, or 8
     denoise_strength: float = 0.5  # 0.0-1.0
     tile_size: int = 256
+    sharpening: float = 0.0  # 0.0-100.0
 
 
 @dataclass
@@ -29,6 +30,7 @@ class VideoUpscaleConfig:
     scale_factor: int  # 2, 4, or 8
     denoise_strength: float = 0.5  # 0.0-1.0
     tile_size: int = 256
+    sharpening: float = 0.0  # 0.0-100.0
     preserve_audio: bool = True
     output_format: str = "mp4"
 
