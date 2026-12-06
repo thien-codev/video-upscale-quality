@@ -13,21 +13,13 @@ export const Home: React.FC<HomeProps> = ({ onNavigate, onUpload, isAuthenticate
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileSelect = (file: File) => {
-    console.log('File selected:', file.name, file.type);
     onUpload(file);
   };
 
   const triggerFileInput = () => {
-    console.log('triggerFileInput called');
-    console.log('fileInputRef.current:', fileInputRef.current);
-    console.log('document.getElementById(file-input):', document.getElementById('file-input'));
-
     const input = fileInputRef.current || document.getElementById('file-input') as HTMLInputElement;
     if (input) {
-      console.log('Input found, calling click()');
       input.click();
-    } else {
-      console.log('Input NOT found!');
     }
   };
 

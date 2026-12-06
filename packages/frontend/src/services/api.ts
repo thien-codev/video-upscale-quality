@@ -116,7 +116,9 @@ export const jobsAPI = {
       const checkStatus = async () => {
         try {
           const job = await jobsAPI.getJob(jobId);
+          console.log(`Job status: ${job.status}, output: ${job.output_file_path}`);
           if (job.status === 'completed' || job.status === 'failed') {
+            console.log('Job finished:', job);
             resolve(job);
           } else {
             setTimeout(checkStatus, intervalMs);

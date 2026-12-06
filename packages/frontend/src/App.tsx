@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Home } from './pages/Home';
-import { Workspace } from './pages/Workspace';
+import { Uploading } from './pages/Uploading';
+import { Uploaded } from './pages/Uploaded';
 import { Processing } from './pages/Processing';
 import { Results } from './pages/Results';
 import { SignIn } from './pages/SignIn';
@@ -14,6 +15,7 @@ interface AppState {
   isAuthenticated: boolean;
   currentJob: Job | null;
   uploadedFile: File | null;
+  originalImageUrl: string | null;
   jobSettings: {
     scale: string;
     denoise: number;
@@ -30,6 +32,7 @@ function App() {
     isAuthenticated: !!localStorage.getItem('token'),
     currentJob: null,
     uploadedFile: null,
+    originalImageUrl: null,
     jobSettings: {
       scale: '4x',
       denoise: 40,
@@ -46,7 +49,12 @@ function App() {
 
   const handleUpload = (file: File) => {
     // Allow upload without login - only require login when processing
-    setState((prev) => ({ ...prev, uploadedFile: file, currentPage: 'workspace' }));
+    const imageUrl = URL.createObjectURL(file);
+    setState((prev) => ({ ...prev, uploadedFile: file, originalImageUrl: imageUrl, currentPage: 'uploading' }));
+  };
+
+  const handleUploadComplete = () => {
+    navigate('uploaded');
   };
 
   const handleStartProcessing = async () => {
@@ -72,12 +80,12 @@ function App() {
 
       // Poll for job completion
       const completedJob = await jobsAPI.pollJobStatus(jobResponse.id);
-      setState((prev) => ({ ...prev, currentJob: completedJob }));
+      setState((prev) => ({ ...prev, currentJob: completedJob, originalImageUrl: state.originalImageUrl }));
       navigate('results');
     } catch (error) {
       console.error('Processing error:', error);
       alert('Error processing file: ' + (error instanceof Error ? error.message : 'Unknown error'));
-      navigate('workspace');
+      navigate('uploaded');
     }
   };
 
@@ -101,9 +109,19 @@ function App() {
     switch (state.currentPage) {
       case 'home':
         return <Home onNavigate={navigate} onUpload={handleUpload} isAuthenticated={state.isAuthenticated} />;
-      case 'workspace':
+      case 'uploading':
         return (
-          <Workspace
+          <Uploading
+            uploadedFile={state.uploadedFile}
+            onUploadComplete={handleUploadComplete}
+            isAuthenticated={state.isAuthenticated}
+            onNavigate={navigate}
+            onSignIn={() => navigate('signin')}
+          />
+        );
+      case 'uploaded':
+        return (
+          <Uploaded
             onNavigate={navigate}
             uploadedFile={state.uploadedFile}
             settings={state.jobSettings}
@@ -114,7 +132,7 @@ function App() {
       case 'processing':
         return <Processing onNavigate={navigate} currentJob={state.currentJob} />;
       case 'results':
-        return <Results onNavigate={navigate} currentJob={state.currentJob} onLogout={handleLogout} />;
+        return <Results onNavigate={navigate} currentJob={state.currentJob} originalImageUrl={state.originalImageUrl} onLogout={handleLogout} />;
       case 'signin':
         return <SignIn onNavigate={navigate} onLogin={handleLogin} />;
       case 'pricing':

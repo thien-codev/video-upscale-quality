@@ -91,12 +91,6 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       offsetLeft = Math.max(-baseVisibleWidth * (zoomScale - 1), Math.min(containerRect.width - visibleWidth, offsetLeft));
       offsetTop = Math.max(-baseVisibleHeight * (zoomScale - 1), Math.min(containerRect.height - visibleHeight, offsetTop));
 
-      console.log('=== BOUNDS DEBUG ===');
-      console.log('isFullscreen:', isFullscreen);
-      console.log('img.width:', displayedWidth, 'img.height:', displayedHeight);
-      console.log('containerRect.width:', containerRect.width, 'containerRect.height:', containerRect.height);
-      console.log('baseVisible.width:', baseVisibleWidth, 'baseVisible.height:', baseVisibleHeight);
-      console.log('FINAL - width:', visibleWidth, 'height:', visibleHeight, 'left:', offsetLeft, 'top:', offsetTop);
 
       setImageBounds({
         top: offsetTop,
@@ -117,7 +111,6 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
     // Use timeout to ensure DOM is fully laid out
     const timer = setTimeout(() => {
-      console.log('Fullscreen changed, recalculating bounds');
       updateImageBounds();
     }, 50);
     return () => clearTimeout(timer);
@@ -168,10 +161,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
   const updateSliderPosition = (clientX: number) => {
     const container = previewRef.current;
-    if (!container || imageBounds.width <= 0) {
-      console.log('Early return - container:', !!container, 'imageBounds.width:', imageBounds.width);
-      return;
-    }
+    if (!container || imageBounds.width <= 0) return;
 
     const containerRect = container.getBoundingClientRect();
 
@@ -189,7 +179,6 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     const positionInContainer = clampedX - containerRect.left;
     const percentage = (positionInContainer / containerRect.width) * 100;
 
-    console.log('Slider Position %:', percentage);
 
     setSliderPosition(Math.max(0, Math.min(100, percentage)));
   };
@@ -323,7 +312,6 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             style={{ display: 'none' }}
             onChange={(e) => {
               // In a real app, this would add more files to process
-              console.log('Added files:', e.target.files);
             }}
           />
 

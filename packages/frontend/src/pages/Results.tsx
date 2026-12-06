@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Header, Button, SegmentControl } from '../components';
 import { theme } from '../theme';
 import { Job, jobsAPI } from '../services/api';
@@ -6,12 +6,29 @@ import { Job, jobsAPI } from '../services/api';
 interface ResultsProps {
   onNavigate: (page: string) => void;
   currentJob: Job | null;
+  originalImageUrl: string | null;
   onLogout: () => void;
 }
 
-export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, onLogout }) => {
+export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, originalImageUrl, onLogout }) => {
   const [viewMode, setViewMode] = useState('Slider');
   const [downloading, setDownloading] = useState(false);
+  const [sliderPosition, setSliderPosition] = useState(50);
+  const [resultImageUrl, setResultImageUrl] = useState<string | null>(null);
+  const sliderContainerRef = React.useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (currentJob?.id) {
+      // Load result image from download endpoint as blob URL
+      jobsAPI.downloadJob(currentJob.id).then((blob) => {
+        const url = URL.createObjectURL(blob);
+        setResultImageUrl(url);
+        console.log('Result image loaded:', url);
+      }).catch((error) => {
+        console.error('Failed to load result image:', error);
+      });
+    }
+  }, [currentJob?.id]);
 
   if (!currentJob) {
     return (
@@ -25,10 +42,15 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, onLogo
     setDownloading(true);
     try {
       const blob = await jobsAPI.downloadJob(currentJob.id);
+
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${currentJob.input_filename.split('.')[0]}_upscaled.${currentJob.input_file_type}`;
+
+      // Extract the actual file extension from input_filename
+      const originalExt = currentJob.input_filename.split('.').pop() || 'jpg';
+      a.download = `${currentJob.input_filename.split('.')[0]}_upscaled.${originalExt}`;
+
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
@@ -56,69 +78,157 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, onLogo
           </div>
 
           <div style={{ flex: 1, background: '#1d2d3d', padding: theme.spacing.xxxl, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <div style={{ position: 'relative', width: '100%', maxWidth: '820px', aspectRatio: '4/3', overflow: 'hidden', borderRadius: theme.borderRadius }}>
+            {viewMode === 'Slider' ? (
               <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  background: 'repeating-linear-gradient(45deg, #d6ebff 0 6px, #eef6ff 6px 12px)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#416180',
-                  fontSize: '12px',
-                }}
+                ref={sliderContainerRef}
+                style={{ position: 'relative', width: '100%', maxWidth: '820px', aspectRatio: '4/3', overflow: 'hidden', borderRadius: theme.borderRadius }}
               >
-                [Original]
-              </div>
+                {/* Original image */}
+                {originalImageUrl && (
+                  <img
+                    src={originalImageUrl}
+                    alt="Original"
+                    draggable={false}
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                    }}
+                  />
+                )}
 
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  background: 'repeating-linear-gradient(-45deg, #416180 0 4px, #2c455d 4px 12px)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#eef6ff',
-                  fontSize: '12px',
-                  clipPath: 'inset(0 0 0 50%)',
-                }}
-              >
-                [Enhanced]
-              </div>
+                {/* Result image with clip */}
+                {resultImageUrl ? (
+                  <img
+                    src={resultImageUrl}
+                    alt="Enhanced"
+                    draggable={false}
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      clipPath: `inset(0 0 0 ${sliderPosition}%)`,
+                    }}
+                  />
+                ) : (
+                  <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#1d2d3d', color: '#f2f2f3' }}>
+                    No output file path
+                  </div>
+                )}
 
-              <div style={{ position: 'absolute', top: 0, bottom: 0, left: '50%', width: '2px', background: '#f2f2f3' }}>
+                {/* Slider handle */}
                 <div
                   style={{
                     position: 'absolute',
-                    top: '50%',
-                    left: '-17px',
-                    width: '34px',
-                    height: '34px',
-                    marginTop: '-17px',
+                    top: 0,
+                    bottom: 0,
+                    left: `${sliderPosition}%`,
+                    width: '2px',
                     background: '#f2f2f3',
-                    border: `1px solid ${theme.colors.primary}`,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: theme.colors.text,
-                    fontWeight: 600,
-                    borderRadius: '50%',
+                    cursor: 'grab',
+                  }}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+
+                    const startX = e.clientX;
+                    const startPos = sliderPosition;
+
+                    const handleMouseMove = (moveEvent: MouseEvent) => {
+                      if (sliderContainerRef.current) {
+                        const rect = sliderContainerRef.current.getBoundingClientRect();
+                        const delta = moveEvent.clientX - startX;
+                        const newPos = startPos + (delta / rect.width) * 100;
+                        setSliderPosition(Math.max(0, Math.min(100, newPos)));
+                      }
+                    };
+
+                    const handleMouseUp = () => {
+                      document.removeEventListener('mousemove', handleMouseMove);
+                      document.removeEventListener('mouseup', handleMouseUp);
+                    };
+
+                    document.addEventListener('mousemove', handleMouseMove);
+                    document.addEventListener('mouseup', handleMouseUp);
                   }}
                 >
-                  ⇆
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '50%',
+                      left: '-17px',
+                      width: '34px',
+                      height: '34px',
+                      marginTop: '-17px',
+                      background: '#f2f2f3',
+                      border: `1px solid ${theme.colors.primary}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: theme.colors.text,
+                      fontWeight: 600,
+                      borderRadius: '50%',
+                    }}
+                  >
+                    ⇆
+                  </div>
                 </div>
+
+                <span style={{ position: 'absolute', top: '12px', left: '12px', background: 'rgba(29,31,32,0.7)', color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
+                  Original
+                </span>
+
+                <span style={{ position: 'absolute', top: '12px', right: '12px', background: theme.colors.primary, color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
+                  Enhanced
+                </span>
               </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: theme.spacing.lg, width: '100%', maxWidth: '1200px' }}>
+                {originalImageUrl && (
+                  <div style={{ position: 'relative', aspectRatio: '4/3', overflow: 'hidden', borderRadius: theme.borderRadius }}>
+                    <img
+                      src={originalImageUrl}
+                      alt="Original"
+                      draggable={false}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'contain',
+                      }}
+                    />
+                    <span style={{ position: 'absolute', top: '12px', left: '12px', background: 'rgba(29,31,32,0.7)', color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
+                      Original
+                    </span>
+                  </div>
+                )}
 
-              <span style={{ position: 'absolute', top: '12px', left: '12px', background: 'rgba(29,31,32,0.7)', color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
-                Original
-              </span>
-
-              <span style={{ position: 'absolute', top: '12px', right: '12px', background: theme.colors.primary, color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
-                Enhanced
-              </span>
-            </div>
+                {resultImageUrl ? (
+                  <div style={{ position: 'relative', aspectRatio: '4/3', overflow: 'hidden', borderRadius: theme.borderRadius }}>
+                    <img
+                      src={resultImageUrl}
+                      alt="Enhanced"
+                      draggable={false}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'contain',
+                      }}
+                    />
+                    <span style={{ position: 'absolute', top: '12px', left: '12px', background: theme.colors.primary, color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
+                      Enhanced
+                    </span>
+                  </div>
+                ) : (
+                  <div style={{ position: 'relative', aspectRatio: '4/3', overflow: 'hidden', borderRadius: theme.borderRadius, background: '#1d2d3d', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <div style={{ color: '#f2f2f3' }}>No output file</div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: theme.spacing.lg, padding: `${theme.spacing.md} ${theme.spacing.lg}`, borderTop: `1px solid ${theme.colors.border}`, flexWrap: 'wrap' }}>

@@ -29,8 +29,12 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob }
 
   if (!currentJob) {
     return (
-      <div style={{ padding: theme.spacing.xxxl, textAlign: 'center' }}>
-        <p>No job in progress. <a onClick={() => onNavigate('home')} style={{cursor: 'pointer'}}>Go back home</a></p>
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
+        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} onNavigate={onNavigate} />
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xxxl, textAlign: 'center' }}>
+          <p style={{ fontSize: '18px', marginBottom: theme.spacing.lg }}>No job in progress.</p>
+          <Button onClick={() => onNavigate('home')}>Go back home</Button>
+        </div>
       </div>
     );
   }
@@ -91,7 +95,7 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob }
           <div style={{ marginTop: theme.spacing.xxxl, border: `1px solid ${theme.colors.error}`, padding: `${theme.spacing.lg} ${theme.spacing.md}`, fontSize: '14px', color: theme.colors.error }}>
             <strong style={{ fontWeight: 600 }}>Error</strong> · {currentJob.error_message || 'Unknown error'}
             <div style={{ marginTop: theme.spacing.md }}>
-              <Button variant="secondary" size="sm" onClick={() => onNavigate('workspace')}>
+              <Button variant="secondary" size="sm" onClick={() => onNavigate('uploaded')}>
                 Retry
               </Button>
             </div>
