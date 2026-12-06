@@ -66,7 +66,7 @@ export const jobsAPI = {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('scale', scale.replace('x', ''));
-    formData.append('denoise_enabled', denoise > 0 ? 'true' : 'false');
+    formData.append('denoise', denoise.toString());
     formData.append('face_enhance_enabled', faceEnhance ? 'true' : 'false');
 
     const response = await fetch(`${API_URL}/jobs`, {
