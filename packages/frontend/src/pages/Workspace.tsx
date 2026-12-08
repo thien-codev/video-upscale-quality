@@ -280,11 +280,23 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
+      <style>{`
+        @media (max-width: 1024px) {
+          .workspace-layout { grid-template-columns: 1fr !important; }
+          .workspace-left { border-right: none !important; border-bottom: 1px solid #e5e7eb !important; padding: 20px 24px !important; }
+          .workspace-center { border: none !important; }
+          .workspace-right { border-left: none !important; padding: 20px 24px !important; }
+        }
+        @media (max-width: 768px) {
+          .workspace-left { padding: 16px 12px !important; }
+          .workspace-right { padding: 16px 12px !important; }
+        }
+      `}</style>
       <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} onNavigate={onNavigate} style={{ display: isFullscreen ? 'none' : 'flex' }} />
 
-      <div style={{ display: isFullscreen ? 'none' : 'grid', gridTemplateColumns: '260px minmax(0, 1fr) 320px', flex: 1, minHeight: 0 }}>
+      <div className="workspace-layout" style={{ display: isFullscreen ? 'none' : 'grid', gridTemplateColumns: '260px minmax(0, 1fr) 320px', flex: 1, minHeight: 0 }}>
         {/* Left Sidebar - Files */}
-        <aside style={{ borderRight: `1px solid ${theme.colors.border}`, padding: `${theme.spacing.xxxl} ${theme.spacing.lg}`, display: 'flex', flexDirection: 'column', gap: theme.spacing.lg }}>
+        <aside className="workspace-left" style={{ borderRight: `1px solid ${theme.colors.border}`, padding: `${theme.spacing.xxxl} ${theme.spacing.lg}`, display: 'flex', flexDirection: 'column', gap: theme.spacing.lg }}>
           <div style={{ fontFamily: theme.fonts.barlowCondensed, fontSize: '14px', color: theme.colors.textMuted }}>
             Files · 1
           </div>
@@ -321,7 +333,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         </aside>
 
         {/* Center - Preview */}
-        <section style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        <section className="workspace-center" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: theme.spacing.lg, padding: `${theme.spacing.md} ${theme.spacing.lg}`, borderBottom: `1px solid ${theme.colors.border}` }}>
             <SegmentControl options={['Slider', 'Side by side']} value={viewMode} onChange={setViewMode} />
             <div style={{ flex: 1 }} />
@@ -535,7 +547,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         </section>
 
         {/* Right Sidebar - Settings */}
-        <aside style={{ borderLeft: `1px solid ${theme.colors.border}`, padding: theme.spacing.lg, display: 'flex', flexDirection: 'column', gap: `${theme.spacing.xxxl} * 1.5`, overflow: 'auto' }}>
+        <aside className="workspace-right" style={{ borderLeft: `1px solid ${theme.colors.border}`, padding: theme.spacing.lg, display: 'flex', flexDirection: 'column', gap: `${theme.spacing.xxxl} * 1.5`, overflow: 'auto' }}>
           <SegmentControl
             options={['Image', 'Video']}
             value={settings.mediaType}

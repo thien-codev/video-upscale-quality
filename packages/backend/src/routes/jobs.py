@@ -34,10 +34,11 @@ async def get_supported_scales(file_type: str):
         {"supported_scales": [2, 4], "options": [{scale: 2, label: "HD", resolution: "1280x720"}, ...]}
     """
     if file_type == "image":
-        scales = [2, 4]
+        scales = [2, 4, 8]
         options = [
             {"scale": 2, "label": "HD", "resolution": "1280x720"},
             {"scale": 4, "label": "2K", "resolution": "2560x1440"},
+            {"scale": 8, "label": "8K", "resolution": "10240x5760"},
         ]
     elif file_type == "video":
         scales = [2, 3, 4]
@@ -123,10 +124,10 @@ async def create_job(
     if file_type == "video":
         allowed_scales = [2, 3, 4]
     else:
-        allowed_scales = [2, 4]
+        allowed_scales = [2, 4, 8]
 
     if scale not in allowed_scales:
-        detail = "Scale must be 2 (1080p), 3 (2K), or 4 (4K)" if file_type == "video" else "Scale must be 2 (HD) or 4 (2K)"
+        detail = "Scale must be 2 (1080p), 3 (2K), or 4 (4K)" if file_type == "video" else "Scale must be 2 (HD), 4 (2K), or 8 (8K)"
         raise HTTPException(status_code=400, detail=detail)
 
     try:
@@ -143,12 +144,13 @@ async def create_job(
         retention_until = datetime.utcnow() + timedelta(hours=settings.file_retention_hours)
 
         # Map resolution to scale factor
-        # Images: 2 (HD), 4 (2K)
+        # Images: 2 (HD), 4 (2K), 8 (8K = 4x + 2x)
         # Videos: 2 (1080p), 3 (2K), 4 (4K)
         resolution_map = {
             2: 2,  # HD/1080p: 2x
             3: 3,  # 2K: AI 2x + Lanczos (video only)
             4: 4,  # 2K/4K: 4x
+            8: 8,  # 8K: 4x + 2x (image only)
         }
 
         # Create job record

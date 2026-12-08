@@ -111,6 +111,9 @@ def process_image_upscale(self, job_id: str):
             sharpening=job.config.get('sharpening', 0.0)
         )
 
+        logger.info(f"Starting image upscale: input={input_path}, output={output_path}")
+        logger.info(f"Config: scale={config.scale_factor}, denoise={config.denoise_strength}, sharpening={config.sharpening}")
+
         result = upscaler.upscale(
             input_path=input_path,
             output_path=output_path,
@@ -118,9 +121,14 @@ def process_image_upscale(self, job_id: str):
             progress_callback=progress_callback,
         )
 
+        logger.info(f"Upscale result: {result}")
+
         # Handle result
         if not result['success']:
+            logger.error(f"Upscale failed: {result['error']}")
             raise Exception(result['error'])
+
+        logger.info(f"Upscale completed successfully: {output_path}")
 
         # Update job with result
         job.output_file_path = result['output_path']

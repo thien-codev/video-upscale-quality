@@ -41,20 +41,38 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
+      <style>{`
+        @media (max-width: 1024px) {
+          .processing-main { padding: 48px 24px !important; }
+          .processing-heading { font-size: 36px !important; }
+        }
+        @media (max-width: 768px) {
+          .processing-main { padding: 32px 16px !important; }
+          .processing-label { font-size: 12px !important; }
+          .processing-heading { font-size: 28px !important; margin: 12px 0 20px !important; }
+          .processing-info { font-size: 11px !important; margin-top: 12px !important; margin-bottom: 20px !important; }
+          .processing-step { padding: 12px 0 !important; gap: 12px !important; font-size: 14px !important; }
+        }
+        @media (max-width: 480px) {
+          .processing-main { padding: 24px 12px !important; }
+          .processing-heading { font-size: 24px !important; }
+          .processing-step { padding: 10px 0 !important; }
+        }
+      `}</style>
       <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} onNavigate={onNavigate} />
 
-      <main style={{ maxWidth: '760px', width: '100%', margin: '0 auto', padding: `64px ${theme.spacing.xxxl}`, boxSizing: 'border-box' }}>
-        <div style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '14px', letterSpacing: '.08em', textTransform: 'uppercase', color: '#416180' }}>
+      <main className="processing-main" style={{ maxWidth: '760px', width: '100%', margin: '0 auto', padding: `64px ${theme.spacing.xxxl}`, boxSizing: 'border-box' }}>
+        <div className="processing-label" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '14px', letterSpacing: '.08em', textTransform: 'uppercase', color: '#416180' }}>
           Processing · {currentJob.input_filename}
         </div>
 
-        <h2 style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '44px', margin: `${theme.spacing.md} 0 ${theme.spacing.xxxl}` }}>
+        <h2 className="processing-heading" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '44px', margin: `${theme.spacing.md} 0 ${theme.spacing.xxxl}` }}>
           Enhancing your file
         </h2>
 
         <ProgressBar percentage={progress} />
 
-        <div style={{ fontFamily: theme.fonts.mono, fontSize: '12px', color: theme.colors.textMuted, marginTop: theme.spacing.md, marginBottom: `${theme.spacing.xxxl} * 1.75` }}>
+        <div className="processing-info" style={{ fontFamily: theme.fonts.mono, fontSize: '12px', color: theme.colors.textMuted, marginTop: theme.spacing.md, marginBottom: `${theme.spacing.xxxl} * 1.75` }}>
           Progress: {Math.round(progress)}% · Elapsed: {elapsed}s · Status: {currentJob.status}
         </div>
 
@@ -63,6 +81,7 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob }
           {steps.map((step, index) => (
             <div
               key={step}
+              className="processing-step"
               style={{
                 display: 'flex',
                 alignItems: 'center',

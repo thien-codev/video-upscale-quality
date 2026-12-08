@@ -10,11 +10,18 @@ import { Examples } from './pages/Examples';
 import { theme, globalStyles } from './theme';
 import { jobsAPI, Job } from './services/api';
 
+interface UploadedFileData {
+  file: File;
+  url: string;
+  mediaType: string;
+}
+
 interface AppState {
   currentPage: string;
   isAuthenticated: boolean;
   currentJob: Job | null;
-  uploadedFile: File | null;
+  uploadedFiles: UploadedFileData[];
+  selectedFileIndex: number;
   originalImageUrl: string | null;
   jobSettings: {
     scale: string;
@@ -22,7 +29,6 @@ interface AppState {
     sharpening: number;
     faceEnhance: boolean;
     format: string;
-    mediaType: string;
   };
 }
 
@@ -31,7 +37,8 @@ function App() {
     currentPage: 'home',
     isAuthenticated: !!localStorage.getItem('token'),
     currentJob: null,
-    uploadedFile: null,
+    uploadedFiles: [],
+    selectedFileIndex: -1,
     originalImageUrl: null,
     jobSettings: {
       scale: '4x',
@@ -39,7 +46,6 @@ function App() {
       sharpening: 30,
       faceEnhance: true,
       format: 'PNG',
-      mediaType: 'Image',
     },
   });
 
@@ -47,10 +53,30 @@ function App() {
     setState((prev) => ({ ...prev, currentPage: page }));
   };
 
-  const handleUpload = (file: File) => {
+  const handleUpload = (file: File, addMore: boolean = false) => {
     // Allow upload without login - only require login when processing
-    const imageUrl = URL.createObjectURL(file);
-    setState((prev) => ({ ...prev, uploadedFile: file, originalImageUrl: imageUrl, currentPage: 'uploading' }));
+    const fileUrl = URL.createObjectURL(file);
+    const mediaType = file.type.startsWith('video/') ? 'Video' : 'Image';
+
+    if (addMore) {
+      // Adding more files - append to list
+      setState((prev) => ({
+        ...prev,
+        uploadedFiles: [...prev.uploadedFiles, { file, url: fileUrl, mediaType }],
+        selectedFileIndex: prev.uploadedFiles.length,
+        originalImageUrl: fileUrl,
+        currentPage: 'uploaded',
+      }));
+    } else {
+      // First upload - create new list
+      setState((prev) => ({
+        ...prev,
+        uploadedFiles: [{ file, url: fileUrl, mediaType }],
+        selectedFileIndex: 0,
+        originalImageUrl: fileUrl,
+        currentPage: 'uploading',
+      }));
+    }
   };
 
   const handleUploadComplete = () => {
@@ -58,7 +84,7 @@ function App() {
   };
 
   const handleStartProcessing = async () => {
-    if (!state.uploadedFile) return;
+    if (state.selectedFileIndex < 0 || !state.uploadedFiles[state.selectedFileIndex]) return;
 
     // Require login to process
     if (!state.isAuthenticated) {
@@ -69,8 +95,9 @@ function App() {
     try {
       navigate('processing');
 
+      const selectedFile = state.uploadedFiles[state.selectedFileIndex];
       const jobResponse = await jobsAPI.createJob(
-        state.uploadedFile,
+        selectedFile.file,
         state.jobSettings.scale,
         state.jobSettings.denoise,
         state.jobSettings.sharpening,
@@ -80,7 +107,7 @@ function App() {
 
       // Poll for job completion
       const completedJob = await jobsAPI.pollJobStatus(jobResponse.id);
-      setState((prev) => ({ ...prev, currentJob: completedJob, originalImageUrl: state.originalImageUrl }));
+      setState((prev) => ({ ...prev, currentJob: completedJob, originalImageUrl: selectedFile.url }));
       navigate('results');
     } catch (error) {
       console.error('Processing error:', error);
@@ -112,7 +139,7 @@ function App() {
       case 'uploading':
         return (
           <Uploading
-            uploadedFile={state.uploadedFile}
+            uploadedFile={state.uploadedFiles[state.selectedFileIndex]?.file || null}
             onUploadComplete={handleUploadComplete}
             isAuthenticated={state.isAuthenticated}
             onNavigate={navigate}
@@ -123,7 +150,10 @@ function App() {
         return (
           <Uploaded
             onNavigate={navigate}
-            uploadedFile={state.uploadedFile}
+            uploadedFiles={state.uploadedFiles}
+            selectedFileIndex={state.selectedFileIndex}
+            onSelectFile={(index) => setState((prev) => ({ ...prev, selectedFileIndex: index, originalImageUrl: prev.uploadedFiles[index]?.url || null }))}
+            onAddMore={(file) => handleUpload(file, true)}
             settings={state.jobSettings}
             onSettingsChange={handleUpdateSettings}
             onEnhance={handleStartProcessing}

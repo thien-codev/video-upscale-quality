@@ -84,11 +84,25 @@ export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSign
         maxHeight: '60px',
         borderBottom: `1px solid ${theme.colors.border}`,
         backgroundColor: 'white',
-        flexWrap: 'nowrap',
+        flexWrap: 'wrap',
         overflow: 'hidden',
       }}
     >
+      <style>{`
+        @media (max-width: 768px) {
+          .header-logo { font-size: 14px !important; }
+          .header-logo svg { width: 16px !important; height: 16px !important; }
+          .header-nav { gap: 2px !important; }
+          .header-nav button { padding: 4px 8px !important; font-size: 12px !important; }
+          .header-auth button { font-size: 12px !important; padding: 6px 12px !important; }
+        }
+        @media (max-width: 480px) {
+          .header-nav button { display: none; }
+          .header-nav { flex: 1 !important; }
+        }
+      `}</style>
       <button
+        className="header-logo"
         style={{
           fontFamily: theme.fonts.barlowCondensed,
           fontWeight: 600,
@@ -114,6 +128,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSign
       </button>
 
       <nav
+        className="header-nav"
         style={{
           display: 'flex',
           gap: theme.spacing.sm,
@@ -153,15 +168,17 @@ export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSign
         ))}
       </nav>
 
-      {isAuthenticated ? (
-        <Button variant="secondary" size="sm" onClick={onLogout}>
-          Sign out
-        </Button>
-      ) : (
-        <Button variant="secondary" size="sm" onClick={onSignIn}>
-          Sign in
-        </Button>
-      )}
+      <div className="header-auth">
+        {isAuthenticated ? (
+          <Button variant="secondary" size="sm" onClick={onLogout}>
+            Sign out
+          </Button>
+        ) : (
+          <Button variant="secondary" size="sm" onClick={onSignIn}>
+            Sign in
+          </Button>
+        )}
+      </div>
     </header>
   );
 };

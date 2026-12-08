@@ -89,32 +89,74 @@ class LocalImageUpscaler(ImageUpscaleProvider):
             start_time = time.time()
 
             # Execute upscaler
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=600,  # 10 minutes
-            )
+            try:
+                result = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=600,  # 10 minutes
+                )
 
-            if result.returncode != 0:
-                error_msg = result.stderr or result.stdout or "Unknown error"
-                logger.error(f"Upscaling failed: {error_msg}")
+                logger.info(f"Subprocess completed with return code: {result.returncode}")
+                if result.stdout:
+                    logger.info(f"Stdout: {result.stdout}")
+                if result.stderr:
+                    logger.info(f"Stderr: {result.stderr}")
+
+                if result.returncode != 0:
+                    error_msg = result.stderr or result.stdout or "Unknown error"
+                    logger.error(f"Upscaling failed with return code {result.returncode}: {error_msg}")
+                    return {
+                        'success': False,
+                        'error': error_msg,
+                        'output_path': None,
+                    }
+            except subprocess.TimeoutExpired:
+                logger.error(f"Upscaling timeout after 600 seconds")
                 return {
                     'success': False,
-                    'error': error_msg,
+                    'error': 'Processing timeout (exceeded 10 minutes)',
+                    'output_path': None,
+                }
+            except Exception as e:
+                logger.error(f"Subprocess execution error: {e}")
+                return {
+                    'success': False,
+                    'error': str(e),
                     'output_path': None,
                 }
 
             # Get output image info
+            logger.info(f"Checking if output file exists: {output_path}")
             if not output_path.exists():
+                logger.error(f"Output file was not created at: {output_path}")
+                # List files in directory to debug
+                try:
+                    files = list(output_path.parent.glob('*'))
+                    logger.error(f"Files in output directory: {files}")
+                except Exception as e:
+                    logger.error(f"Could not list directory: {e}")
+
                 return {
                     'success': False,
                     'error': 'Output file was not created',
                     'output_path': None,
                 }
 
-            output_img = Image.open(output_path)
-            output_resolution = output_img.size
+            logger.info(f"Output file found: {output_path} ({output_path.stat().st_size / 1024 / 1024:.2f} MB)")
+
+            try:
+                output_img = Image.open(output_path)
+                output_resolution = output_img.size
+                logger.info(f"Output image opened successfully: {output_resolution}")
+            except Exception as e:
+                logger.error(f"Failed to open output image: {e}")
+                return {
+                    'success': False,
+                    'error': f'Failed to open output image: {e}',
+                    'output_path': None,
+                }
+
             processing_time = time.time() - start_time
 
             # Publish final progress

@@ -16,6 +16,37 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
   const [sliderPosition, setSliderPosition] = useState(50);
   const [resultImageUrl, setResultImageUrl] = useState<string | null>(null);
   const sliderContainerRef = React.useRef<HTMLDivElement>(null);
+  const imageRef = React.useRef<HTMLImageElement>(null);
+  const [imageBounds, setImageBounds] = useState({ top: 0, height: 0, left: 0, width: 0 });
+
+  const updateImageBounds = React.useCallback(() => {
+    const img = imageRef.current;
+    const container = sliderContainerRef.current;
+    if (!img || !container) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const naturalWidth = img.naturalWidth;
+    const naturalHeight = img.naturalHeight;
+    const displayedWidth = img.width;
+    const displayedHeight = img.height;
+
+    if (displayedWidth === 0 || displayedHeight === 0) return;
+
+    const containerAspect = containerRect.width / containerRect.height;
+    const imageAspect = naturalWidth / naturalHeight;
+
+    let visibleWidth = displayedWidth;
+    let visibleHeight = displayedHeight;
+    let offsetLeft = (containerRect.width - displayedWidth) / 2;
+    let offsetTop = (containerRect.height - displayedHeight) / 2;
+
+    setImageBounds({
+      top: offsetTop,
+      height: visibleHeight,
+      left: offsetLeft,
+      width: visibleWidth,
+    });
+  }, []);
 
   useEffect(() => {
     if (currentJob?.id) {
@@ -23,12 +54,20 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
       jobsAPI.downloadJob(currentJob.id).then((blob) => {
         const url = URL.createObjectURL(blob);
         setResultImageUrl(url);
-        console.log('Result image loaded:', url);
       }).catch((error) => {
         console.error('Failed to load result image:', error);
       });
     }
   }, [currentJob?.id]);
+
+  useEffect(() => {
+    if (!imageRef.current) return;
+    if (imageRef.current.complete) {
+      updateImageBounds();
+    } else {
+      imageRef.current.onload = updateImageBounds;
+    }
+  }, [resultImageUrl, updateImageBounds]);
 
   if (!currentJob) {
     return (
@@ -64,12 +103,39 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
+      <style>{`
+        @media (max-width: 1024px) {
+          .results-layout { grid-template-columns: 1fr !important; }
+          .results-section { order: 1; }
+          .results-sidebar { border-left: none !important; border-top: 1px solid #e5e7eb !important; padding: 20px 24px !important; order: 2; }
+          .results-preview { max-width: none !important; }
+          .results-side-by-side { grid-template-columns: 1fr !important; }
+        }
+        @media (max-width: 768px) {
+          .results-toolbar { flex-direction: column !important; align-items: stretch !important; gap: 12px !important; }
+          .results-toolbar > * { width: 100%; }
+          .results-toolbar > div:nth-child(2) { flex: 0 !important; }
+          .results-metadata { grid-template-columns: 1fr !important; }
+          .results-sidebar { padding: 16px 12px !important; }
+          .results-preview-wrapper { padding: 16px 12px !important; }
+          .results-labels { gap: 8px !important; }
+          .results-side-by-side { gap: 12px !important; }
+        }
+        @media (max-width: 480px) {
+          .results-toolbar { padding: 12px !important; }
+          .results-preview-wrapper { padding: 12px !important; }
+          .results-toolbar span { font-size: 10px !important; }
+          .results-labels { font-size: 11px !important; padding: 6px 8px !important; }
+          .results-metadata { font-size: 12px !important; }
+          .results-metadata div { padding: 8px 0 !important; }
+        }
+      `}</style>
       <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} onLogout={onLogout} onNavigate={onNavigate} />
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 340px', flex: 1, minHeight: 0 }}>
+      <div className="results-layout" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 340px', flex: 1, minHeight: 0 }}>
         {/* Center - Preview */}
-        <section style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: theme.spacing.lg, padding: `${theme.spacing.md} ${theme.spacing.lg}`, borderBottom: `1px solid ${theme.colors.border}` }}>
+        <section className="results-section" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <div className="results-toolbar" style={{ display: 'flex', alignItems: 'center', gap: theme.spacing.lg, padding: `${theme.spacing.md} ${theme.spacing.lg}`, borderBottom: `1px solid ${theme.colors.border}` }}>
             <SegmentControl options={['Slider', 'Side by side']} value={viewMode} onChange={setViewMode} />
             <div style={{ flex: 1 }} />
             <span style={{ fontFamily: theme.fonts.mono, fontSize: '12px', color: theme.colors.textMuted }}>
@@ -77,15 +143,30 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
             </span>
           </div>
 
-          <div style={{ flex: 1, background: '#1d2d3d', padding: theme.spacing.xxxl, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div className="results-preview-wrapper" style={{ flex: 1, background: '#1d2d3d', padding: theme.spacing.xxxl, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             {viewMode === 'Slider' ? (
               <div
                 ref={sliderContainerRef}
+                className="results-preview"
                 style={{ position: 'relative', width: '100%', maxWidth: '820px', aspectRatio: '4/3', overflow: 'hidden', borderRadius: theme.borderRadius }}
               >
+                {/* Frame border - blue */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: `${imageBounds.top}px`,
+                    left: `${imageBounds.left}px`,
+                    width: `${imageBounds.width}px`,
+                    height: `${imageBounds.height}px`,
+                    border: '2px solid rgba(100, 150, 200, 0.3)',
+                    pointerEvents: 'none',
+                  }}
+                />
+
                 {/* Original image */}
                 {originalImageUrl && (
                   <img
+                    ref={imageRef}
                     src={originalImageUrl}
                     alt="Original"
                     draggable={false}
@@ -95,7 +176,9 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
                       width: '100%',
                       height: '100%',
                       objectFit: 'contain',
-                    }}
+                      userSelect: 'none',
+                      WebkitUserDrag: 'none',
+                    } as React.CSSProperties}
                   />
                 )}
 
@@ -112,7 +195,9 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
                       height: '100%',
                       objectFit: 'contain',
                       clipPath: `inset(0 0 0 ${sliderPosition}%)`,
-                    }}
+                      userSelect: 'none',
+                      WebkitUserDrag: 'none',
+                    } as React.CSSProperties}
                   />
                 ) : (
                   <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#1d2d3d', color: '#f2f2f3' }}>
@@ -124,9 +209,9 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
                 <div
                   style={{
                     position: 'absolute',
-                    top: 0,
-                    bottom: 0,
-                    left: `${sliderPosition}%`,
+                    top: `${imageBounds.top}px`,
+                    height: `${imageBounds.height}px`,
+                    left: `${imageBounds.left + (imageBounds.width * sliderPosition) / 100}px`,
                     width: '2px',
                     background: '#f2f2f3',
                     cursor: 'grab',
@@ -139,12 +224,9 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
                     const startPos = sliderPosition;
 
                     const handleMouseMove = (moveEvent: MouseEvent) => {
-                      if (sliderContainerRef.current) {
-                        const rect = sliderContainerRef.current.getBoundingClientRect();
-                        const delta = moveEvent.clientX - startX;
-                        const newPos = startPos + (delta / rect.width) * 100;
-                        setSliderPosition(Math.max(0, Math.min(100, newPos)));
-                      }
+                      const delta = moveEvent.clientX - startX;
+                      const newPos = startPos + (delta / imageBounds.width) * 100;
+                      setSliderPosition(Math.max(0, Math.min(100, newPos)));
                     };
 
                     const handleMouseUp = () => {
@@ -178,16 +260,16 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
                   </div>
                 </div>
 
-                <span style={{ position: 'absolute', top: '12px', left: '12px', background: 'rgba(29,31,32,0.7)', color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
+                <span className="results-labels" style={{ position: 'absolute', top: '12px', left: '12px', background: 'rgba(29,31,32,0.7)', color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
                   Original
                 </span>
 
-                <span style={{ position: 'absolute', top: '12px', right: '12px', background: theme.colors.primary, color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
+                <span className="results-labels" style={{ position: 'absolute', top: '12px', right: '12px', background: theme.colors.primary, color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
                   Enhanced
                 </span>
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: theme.spacing.lg, width: '100%', maxWidth: '1200px' }}>
+              <div className="results-side-by-side" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: theme.spacing.lg, width: '100%', maxWidth: '1200px' }}>
                 {originalImageUrl && (
                   <div style={{ position: 'relative', aspectRatio: '4/3', overflow: 'hidden', borderRadius: theme.borderRadius }}>
                     <img
@@ -244,12 +326,12 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
         </section>
 
         {/* Right Sidebar - Metadata */}
-        <aside style={{ borderLeft: `1px solid ${theme.colors.border}`, padding: theme.spacing.xxxl, display: 'flex', flexDirection: 'column', gap: `${theme.spacing.xxxl} * 1.25` }}>
+        <aside className="results-sidebar" style={{ borderLeft: `1px solid ${theme.colors.border}`, padding: theme.spacing.xxxl, display: 'flex', flexDirection: 'column', gap: `${theme.spacing.xxxl} * 1.25` }}>
           <div>
             <div style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, marginBottom: theme.spacing.md }}>
               Job Info
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderTop: `1px solid ${theme.colors.border}`, fontSize: '14px' }}>
+            <div className="results-metadata" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderTop: `1px solid ${theme.colors.border}`, fontSize: '14px' }}>
               <div style={{ padding: `${theme.spacing.md} 0`, borderBottom: `1px solid ${theme.colors.border}`, color: theme.colors.textMuted }}>
                 File
               </div>

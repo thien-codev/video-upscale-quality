@@ -34,38 +34,65 @@ def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int
             "Install with: python -m pip install -e ./realesrgan-mlx"
         ) from exc
 
-    # Initialize upscaler
-    print(f"🔧 Loading Real-ESRGAN MLX...")
-    if scale == 2:
-        model_name = "RealESRGAN_x2plus"
-    elif scale == 3:
-        model_name = "realesr-general-x4v3"  # Use 4x model for 3x (will downscale after)
+    # Handle 8x as double upscaling (4x + 2x)
+    if scale == 8:
+        print(f"🔧 Loading Real-ESRGAN MLX (8x = 4x + 2x)...")
+
+        # First pass: 4x upscaling
+        upsampler_4x = make_upsampler(
+            "realesr-general-x4v3",
+            denoise_strength=denoise_strength,
+            tile=tile,
+        )
+
+        img_array = np.array(img)
+        print(f"⚡ First pass: Upscaling 4x...")
+        upscaled_4x_array, _ = upsampler_4x.enhance(img_array)
+
+        # Second pass: 2x upscaling on the 4x result
+        upsampler_2x = make_upsampler(
+            "RealESRGAN_x2plus",
+            denoise_strength=denoise_strength,
+            tile=tile,
+        )
+
+        print(f"⚡ Second pass: Upscaling 2x...")
+        upscaled_array, _ = upsampler_2x.enhance(upscaled_4x_array)
+
+        upscaled_img = Image.fromarray(upscaled_array)
     else:
-        model_name = f"realesr-general-x{scale}v3"
+        # Initialize upscaler for 2x, 3x, or 4x
+        print(f"🔧 Loading Real-ESRGAN MLX...")
+        if scale == 2:
+            model_name = "RealESRGAN_x2plus"
+        elif scale == 3:
+            model_name = "realesr-general-x4v3"  # Use 4x model for 3x (will downscale after)
+        else:  # scale == 4
+            model_name = f"realesr-general-x{scale}v3"
 
-    upsampler = make_upsampler(
-        model_name,
-        denoise_strength=denoise_strength,
-        tile=tile,
-    )
+        upsampler = make_upsampler(
+            model_name,
+            denoise_strength=denoise_strength,
+            tile=tile,
+        )
 
-    # Convert PIL to numpy array (RGB)
-    img_array = np.array(img)
+        # Convert PIL to numpy array (RGB)
+        img_array = np.array(img)
 
-    # Upscale
-    actual_scale = 4 if scale == 3 else scale
-    print(f"⚡ Upscaling ({actual_scale}x)...")
-    upscaled_array, _ = upsampler.enhance(img_array)
+        # Upscale
+        actual_scale = 4 if scale == 3 else scale
+        print(f"⚡ Upscaling ({actual_scale}x)...")
+        upscaled_array, _ = upsampler.enhance(img_array)
 
-    # Convert back to PIL
-    upscaled_img = Image.fromarray(upscaled_array)
+        # Convert back to PIL
+        upscaled_img = Image.fromarray(upscaled_array)
 
-    # Downscale if 3x (use 4x model then downscale to 3x)
-    if scale == 3:
-        target_width = int(upscaled_img.size[0] * 0.75)
-        target_height = int(upscaled_img.size[1] * 0.75)
-        upscaled_img = upscaled_img.resize((target_width, target_height), Image.Resampling.LANCZOS)
-        print(f"📉 Downscaled to 3x")
+        # Downscale if 3x (use 4x model then downscale to 3x)
+        if scale == 3:
+            target_width = int(upscaled_img.size[0] * 0.75)
+            target_height = int(upscaled_img.size[1] * 0.75)
+            upscaled_img = upscaled_img.resize((target_width, target_height), Image.Resampling.LANCZOS)
+            print(f"📉 Downscaled to 3x")
 
     # Apply sharpening if requested (slider 0-100 → factor 1.0-2.0)
     if sharpening > 0:
@@ -89,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("input", type=Path, help="Input image (JPG, PNG, BMP, WEBP, etc.)")
     parser.add_argument("-o", "--output", type=Path, default=None, help="Output path (default: <input>_<scale>x.png)")
-    parser.add_argument("--scale", type=int, default=4, choices=[2, 3, 4], help="Upscale factor (2x, 3x, or 4x)")
+    parser.add_argument("--scale", type=int, default=4, choices=[2, 3, 4, 8], help="Upscale factor (2x, 3x, 4x, or 8x=4x+2x)")
     parser.add_argument("--tile", type=int, default=256, help="Tile size for processing")
     parser.add_argument("--denoise-strength", type=float, default=0.5, help="Denoise strength (0=max, 1=preserve noise)")
     parser.add_argument("--sharpening", type=float, default=0.0, help="Sharpening strength (0-100, 0=none, 100=max)")

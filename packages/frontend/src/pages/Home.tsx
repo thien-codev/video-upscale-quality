@@ -25,24 +25,58 @@ export const Home: React.FC<HomeProps> = ({ onNavigate, onUpload, isAuthenticate
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
+      <style>{`
+        @media (max-width: 1024px) {
+          .home-container { padding: 32px 24px !important; }
+          .home-heading { font-size: 48px !important; }
+          .home-subheading { font-size: 16px !important; }
+          .home-upload-area { height: auto !important; min-height: 250px; }
+          .home-upload-title { font-size: 20px !important; }
+          .home-upload-buttons { flex-direction: column !important; }
+          .home-upload-buttons label { width: 100%; }
+          .home-upload-buttons div { width: 100%; }
+          .home-info-grid { grid-template-columns: 1fr !important; gap: 24px !important; }
+        }
+        @media (max-width: 768px) {
+          .home-container { padding: 24px 16px !important; }
+          .home-heading { font-size: 36px !important; margin-bottom: 16px !important; }
+          .home-subheading { font-size: 14px !important; }
+          .home-upload-area { min-height: 200px; gap: 16px !important; }
+          .home-upload-title { font-size: 18px !important; }
+          .home-upload-icon { width: 48px !important; height: 48px !important; font-size: 20px !important; }
+          .home-upload-subtitle { margin-top: 8px !important; font-size: 13px !important; }
+          .home-info-grid { margin-top: 24px !important; }
+        }
+        @media (max-width: 480px) {
+          .home-container { padding: 16px 12px !important; }
+          .home-heading { font-size: 28px !important; margin-bottom: 12px !important; }
+          .home-label { font-size: 12px !important; margin-bottom: 12px !important; }
+          .home-subheading { font-size: 13px !important; margin-bottom: 24px !important; }
+          .home-upload-area { min-height: 180px; padding: 20px !important; }
+          .home-upload-title { font-size: 16px !important; }
+          .home-upload-icon { width: 40px !important; height: 40px !important; font-size: 18px !important; }
+          .home-upload-buttons div { padding: 10px 16px !important; font-size: 14px !important; }
+        }
+      `}</style>
       <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} onNavigate={onNavigate} />
 
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: `${theme.spacing.xxxl} ${theme.spacing.xxxl}` }}>
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: `${theme.spacing.xxxl} ${theme.spacing.xxxl}` }} className="home-container">
         <div style={{ maxWidth: '1120px', width: '100%', boxSizing: 'border-box' }}>
-          <div style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '14px', letterSpacing: '.08em', textTransform: 'uppercase', color: '#416180', marginBottom: theme.spacing.md }}>
+          <div className="home-label" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '14px', letterSpacing: '.08em', textTransform: 'uppercase', color: '#416180', marginBottom: theme.spacing.md }}>
             Image and video upscaling
           </div>
 
-          <h1 style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '64px', lineHeight: 1.02, letterSpacing: '-.015em', margin: `0 0 ${theme.spacing.lg}`, maxWidth: '820px' }}>
+          <h1 className="home-heading" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '64px', lineHeight: 1.02, letterSpacing: '-.015em', margin: `0 0 ${theme.spacing.lg}`, maxWidth: '820px' }}>
             Upscale Images & Videos with AI
           </h1>
 
-          <p style={{ fontSize: '19px', maxWidth: '640px', margin: `0 0 ${theme.spacing.xxxl}`, color: theme.colors.textLight }}>
+          <p className="home-subheading" style={{ fontSize: '19px', maxWidth: '640px', margin: `0 0 ${theme.spacing.xxxl}`, color: theme.colors.textLight }}>
             Transform low-resolution media into stunning high-quality images and videos with powerful AI enhancement.
           </p>
 
           {/* Upload Area */}
           <div
+            className="home-upload-area"
             onDragOver={(e) => {
               e.preventDefault();
               setDragActive(true);
@@ -74,20 +108,20 @@ export const Home: React.FC<HomeProps> = ({ onNavigate, onUpload, isAuthenticate
               borderRadius: theme.borderRadius,
             }}
           >
-            <div style={{ width: '64px', height: '64px', border: `1px solid ${theme.colors.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '28px', fontWeight: 300, color: theme.colors.primary }}>
+            <div className="home-upload-icon" style={{ width: '64px', height: '64px', border: `1px solid ${theme.colors.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '28px', fontWeight: 300, color: theme.colors.primary }}>
               +
             </div>
 
             <div>
-              <div style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '28px' }}>
+              <div className="home-upload-title" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '28px' }}>
                 Drop images or videos here
               </div>
-              <div style={{ color: theme.colors.textMuted, marginTop: theme.spacing.sm }}>
+              <div className="home-upload-subtitle" style={{ color: theme.colors.textMuted, marginTop: theme.spacing.sm }}>
                 or choose files from your device
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: theme.spacing.md }}>
+            <div className="home-upload-buttons" style={{ display: 'flex', gap: theme.spacing.md }}>
               <label style={{ cursor: 'pointer' }}>
                 <div style={{ background: theme.colors.primary, color: '#f2f2f3', border: 'none', padding: '13px 24px', borderRadius: theme.borderRadius, fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '17px', cursor: 'pointer', display: 'inline-block' }}>
                   Upload Image
@@ -123,7 +157,7 @@ export const Home: React.FC<HomeProps> = ({ onNavigate, onUpload, isAuthenticate
           </div>
 
           {/* Info Grid */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: theme.spacing.xxxl, marginTop: theme.spacing.xxxl, fontSize: '14px', color: theme.colors.textLight }}>
+          <div className="home-info-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: theme.spacing.xxxl, marginTop: theme.spacing.xxxl, fontSize: '14px', color: theme.colors.textLight }}>
             <div>
               <div style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, color: theme.colors.text, marginBottom: theme.spacing.sm }}>
                 Formats
