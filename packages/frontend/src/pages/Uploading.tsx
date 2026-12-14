@@ -101,13 +101,6 @@ export const Uploading: React.FC<UploadingProps> = ({
           <div style={{ fontFamily: theme.fonts.mono, fontSize: '12px', color: theme.colors.textMuted, marginBottom: theme.spacing.xxxl }}>
             {Math.round(progress)}%
           </div>
-
-          <p className="uploading-filename" style={{ fontSize: '16px', color: theme.colors.textLight }}>
-            {uploadedFile.name}
-          </p>
-          <p style={{ fontSize: '13px', color: theme.colors.textMuted, marginTop: theme.spacing.md }}>
-            {(uploadedFile.size / (1024 * 1024)).toFixed(2)} MB
-          </p>
         </div>
       </div>
     </div>

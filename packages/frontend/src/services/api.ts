@@ -1,3 +1,5 @@
+import toast from 'react-hot-toast';
+
 const API_URL = 'http://localhost:5001/api/v1';
 
 export interface LoginResponse {
@@ -18,6 +20,10 @@ export interface Job {
   started_at?: string;
   completed_at?: string;
   error_message?: string;
+  config?: {
+    output_format?: string;
+    [key: string]: any;
+  };
 }
 
 export interface CreateJobResponse {
@@ -26,6 +32,37 @@ export interface CreateJobResponse {
   job_type: string;
   input_filename: string;
 }
+
+let onTokenExpired: (() => void) | null = null;
+
+export const setTokenExpiredHandler = (handler: () => void) => {
+  onTokenExpired = handler;
+};
+
+const handleTokenExpired = () => {
+  localStorage.removeItem('token');
+  toast.error('Your session has expired. Please sign in again.', {
+    duration: 5000,
+    position: 'top-center',
+    style: {
+      background: '#fee2e2',
+      color: '#991b1b',
+      fontWeight: '600',
+      padding: '16px',
+    },
+  });
+  if (onTokenExpired) {
+    onTokenExpired();
+  }
+};
+
+const handleResponse = async (response: Response) => {
+  if (response.status === 401) {
+    handleTokenExpired();
+    throw new Error('Session expired. Please sign in again.');
+  }
+  return response;
+};
 
 const getToken = () => localStorage.getItem('token');
 
@@ -69,12 +106,15 @@ export const jobsAPI = {
     formData.append('denoise', denoise.toString());
     formData.append('sharpening', sharpening.toString());
     formData.append('face_enhance_enabled', faceEnhance ? 'true' : 'false');
+    formData.append('output_format', format.toLowerCase());
 
     const response = await fetch(`${API_URL}/jobs`, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${getToken()}` },
       body: formData,
     });
+
+    await handleResponse(response);
     if (!response.ok) throw new Error('Failed to create job');
     return response.json();
   },
@@ -83,6 +123,7 @@ export const jobsAPI = {
     const response = await fetch(`${API_URL}/jobs/${jobId}`, {
       headers: getHeaders(),
     });
+    await handleResponse(response);
     if (!response.ok) throw new Error('Failed to get job');
     return response.json();
   },
@@ -107,6 +148,7 @@ export const jobsAPI = {
     const response = await fetch(`${API_URL}/jobs/${jobId}/download`, {
       headers: getHeaders(),
     });
+    await handleResponse(response);
     if (!response.ok) throw new Error('Failed to download job');
     return response.blob();
   },
@@ -130,6 +172,42 @@ export const jobsAPI = {
       };
       checkStatus();
     });
+  },
+
+  // Credit methods
+  getCreditsWallet: async () => {
+    const response = await fetch(`${API_URL}/jobs/credits/wallet`, {
+      headers: getHeaders(),
+    });
+    await handleResponse(response);
+    if (!response.ok) throw new Error('Failed to fetch credits');
+    return response.json();
+  },
+
+  estimateCredits: async (fileSizeMB: number, scale: number, fileType: string, denoise: number, sharpening: number, faceEnhance: boolean) => {
+    const formData = new FormData();
+    formData.append('file_size_mb', fileSizeMB.toString());
+    formData.append('scale', scale.toString());
+    formData.append('file_type', fileType);
+    formData.append('denoise', denoise.toString());
+    formData.append('sharpening', sharpening.toString());
+    formData.append('face_enhance', faceEnhance.toString());
+
+    const response = await fetch(`${API_URL}/jobs/credits/estimate`, {
+      method: 'POST',
+      body: formData,
+    });
+    if (!response.ok) throw new Error('Failed to estimate credits');
+    return response.json();
+  },
+
+  getTransactions: async (limit = 50, offset = 0) => {
+    const response = await fetch(`${API_URL}/jobs/credits/transactions?limit=${limit}&offset=${offset}`, {
+      headers: getHeaders(),
+    });
+    await handleResponse(response);
+    if (!response.ok) throw new Error('Failed to fetch transactions');
+    return response.json();
   },
 };
 

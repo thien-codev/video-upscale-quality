@@ -11,10 +11,11 @@ import logging
 
 from ..db import get_db
 from ..security import get_current_user
-from ..models import ProcessingJob
+from ..models import ProcessingJob, CreditWallet, CreditTransaction
 from ..schemas import ProcessingJobResponse
 from ..config import get_settings
 from ..utils import get_supported_scales as get_scales_for_type, get_target_resolution, get_resolution_suffix
+from ..credits import calculate_job_credits, format_credits_breakdown
 from sqlalchemy.orm import Session
 from ..workers import process_image_upscale, process_video_upscale
 
@@ -64,6 +65,7 @@ async def create_job(
     denoise: int = Form(0),  # 0-100 slider value
     sharpening: int = Form(0),  # 0-100 slider value
     face_enhance_enabled: bool = Form(False),
+    output_format: str = Form("png"),  # png, jpg, webp for images; mp4, webm, mov for videos
     db: Session = Depends(get_db),
 ):
     """
@@ -160,6 +162,42 @@ async def create_job(
         logger.info(f"Denoise slider: {denoise} → strength: {denoise_strength:.2f}")
         logger.info(f"Sharpening slider: {sharpening}")
 
+        # Calculate credits required
+        file_size_mb = input_file_path.stat().st_size / (1024 * 1024)
+        denoise_enabled = denoise > 0
+        sharpening_enabled = sharpening > 0
+
+        credits_required = calculate_job_credits(
+            file_size_mb=file_size_mb,
+            scale=scale,
+            file_type=file_type,
+            denoise_enabled=denoise_enabled,
+            sharpening_enabled=sharpening_enabled,
+            face_enhance_enabled=face_enhance_enabled,
+        )
+
+        logger.info(f"Credits required: {credits_required} (file: {file_size_mb:.2f}MB, scale: {scale}x, denoise: {denoise_enabled}, sharpening: {sharpening_enabled}, face_enhance: {face_enhance_enabled})")
+
+        # Check credits if user is authenticated
+        if user_id:
+            wallet = db.query(CreditWallet).filter(CreditWallet.user_id == user_id).first()
+            if not wallet:
+                # Create wallet for new user
+                wallet = CreditWallet(user_id=user_id, subscription_credits=0.0, purchased_credits=0.0)
+                db.add(wallet)
+                db.commit()
+                db.refresh(wallet)
+
+            available_credits = wallet.total_credits
+            if available_credits < credits_required:
+                logger.warning(f"Insufficient credits: user has {available_credits}, needs {credits_required}")
+                raise HTTPException(
+                    status_code=402,
+                    detail=f"Insufficient credits. You have {available_credits}, but need {credits_required} for this operation.",
+                )
+
+            logger.info(f"User has sufficient credits: {available_credits} >= {credits_required}")
+
         job = ProcessingJob(
             user_id=user_id,
             job_type=job_type,
@@ -172,18 +210,42 @@ async def create_job(
                 "target_resolution": {2: "1280x720", 3: "2560x1440", 4: "2560x1440"}.get(scale, "2560x1440"),
                 "denoise_strength": denoise_strength,
                 "sharpening": sharpening,
+                "output_format": output_format.lower(),
             },
             selected_enhancements={
-                "denoise": denoise > 0,
+                "denoise": denoise_enabled,
                 "face_enhance": face_enhance_enabled,
             },
-            credits_reserved=0.0,
+            credits_reserved=credits_required,
             retention_until=retention_until,
         )
 
         db.add(job)
         db.commit()
         db.refresh(job)
+
+        # Reserve credits if user is authenticated
+        if user_id and credits_required > 0:
+            # Create credit transaction record
+            transaction = CreditTransaction(
+                user_id=user_id,
+                job_id=job.id,
+                transaction_type="reserve",
+                credit_amount=-credits_required,  # Negative for deductions
+                description=f"{job_type}: {file_size_mb:.2f}MB, {scale}x scale",
+            )
+            db.add(transaction)
+
+            # Update wallet - deduct from subscription credits first, then purchased
+            if wallet.subscription_credits >= credits_required:
+                wallet.subscription_credits -= credits_required
+            else:
+                remaining = credits_required - wallet.subscription_credits
+                wallet.subscription_credits = 0.0
+                wallet.purchased_credits = max(0, wallet.purchased_credits - remaining)
+
+            db.commit()
+            logger.info(f"Reserved {credits_required} credits for job {job.id}")
 
         # Queue to Celery worker
         try:
@@ -357,3 +419,125 @@ async def download_result(
         filename=output_path.name,
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"}
     )
+
+
+@router.get("/credits/wallet")
+async def get_user_credits(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Get user's credit wallet balance. Requires authentication."""
+    auth_header = request.headers.get("authorization")
+    if not auth_header:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    try:
+        from ..security import verify_token
+        scheme, credentials_str = auth_header.split(" ", 1)
+        if scheme.lower() != "bearer":
+            raise HTTPException(status_code=401, detail="Invalid auth scheme")
+
+        token_data = verify_token(credentials_str)
+        user_id = token_data["user_id"]
+    except Exception as e:
+        logger.warning(f"Auth failed: {e}")
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    wallet = db.query(CreditWallet).filter(CreditWallet.user_id == user_id).first()
+    if not wallet:
+        wallet = CreditWallet(user_id=user_id, subscription_credits=0.0, purchased_credits=0.0)
+        db.add(wallet)
+        db.commit()
+        db.refresh(wallet)
+
+    return {
+        "subscription_credits": wallet.subscription_credits,
+        "purchased_credits": wallet.purchased_credits,
+        "total_credits": wallet.total_credits,
+    }
+
+
+@router.post("/credits/estimate")
+async def estimate_credits(
+    file_size_mb: float = Form(...),
+    scale: int = Form(4),
+    file_type: str = Form("image"),
+    denoise: int = Form(0),
+    sharpening: int = Form(0),
+    face_enhance: bool = Form(False),
+):
+    """Estimate credits required for an upscaling job. No authentication needed."""
+    denoise_enabled = denoise > 0
+    sharpening_enabled = sharpening > 0
+
+    credits_required = calculate_job_credits(
+        file_size_mb=file_size_mb,
+        scale=scale,
+        file_type=file_type,
+        denoise_enabled=denoise_enabled,
+        sharpening_enabled=sharpening_enabled,
+        face_enhance_enabled=face_enhance,
+    )
+
+    breakdown = format_credits_breakdown(
+        file_size_mb=file_size_mb,
+        scale=scale,
+        file_type=file_type,
+        denoise_enabled=denoise_enabled,
+        sharpening_enabled=sharpening_enabled,
+        face_enhance_enabled=face_enhance,
+    )
+
+    return {
+        "credits_required": credits_required,
+        "breakdown": breakdown["breakdown"],
+    }
+
+
+@router.get("/credits/transactions")
+async def get_credit_transactions(
+    request: Request,
+    limit: int = 50,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+):
+    """Get user's credit transaction history. Requires authentication."""
+    auth_header = request.headers.get("authorization")
+    if not auth_header:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    try:
+        from ..security import verify_token
+        scheme, credentials_str = auth_header.split(" ", 1)
+        if scheme.lower() != "bearer":
+            raise HTTPException(status_code=401, detail="Invalid auth scheme")
+
+        token_data = verify_token(credentials_str)
+        user_id = token_data["user_id"]
+    except Exception as e:
+        logger.warning(f"Auth failed: {e}")
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    transactions = db.query(CreditTransaction).filter(
+        CreditTransaction.user_id == user_id
+    ).order_by(
+        CreditTransaction.created_at.desc()
+    ).limit(limit).offset(offset).all()
+
+    total = db.query(CreditTransaction).filter(CreditTransaction.user_id == user_id).count()
+
+    return {
+        "transactions": [
+            {
+                "id": str(t.id),
+                "type": t.transaction_type,
+                "amount": t.credit_amount,
+                "description": t.description,
+                "created_at": t.created_at.isoformat(),
+            }
+            for t in transactions
+        ],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }

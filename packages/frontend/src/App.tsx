@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Home } from './pages/Home';
 import { Uploading } from './pages/Uploading';
 import { Uploaded } from './pages/Uploaded';
@@ -8,7 +8,7 @@ import { SignIn } from './pages/SignIn';
 import { Pricing } from './pages/Pricing';
 import { Examples } from './pages/Examples';
 import { theme, globalStyles } from './theme';
-import { jobsAPI, Job } from './services/api';
+import { jobsAPI, Job, setTokenExpiredHandler } from './services/api';
 
 interface UploadedFileData {
   file: File;
@@ -48,6 +48,17 @@ function App() {
       format: 'PNG',
     },
   });
+
+  useEffect(() => {
+    setTokenExpiredHandler(() => {
+      setState((prev) => ({
+        ...prev,
+        isAuthenticated: false,
+        currentPage: 'signin',
+        currentJob: null,
+      }));
+    });
+  }, []);
 
   const navigate = (page: string) => {
     setState((prev) => ({ ...prev, currentPage: page }));
@@ -152,11 +163,23 @@ function App() {
             onNavigate={navigate}
             uploadedFiles={state.uploadedFiles}
             selectedFileIndex={state.selectedFileIndex}
-            onSelectFile={(index) => setState((prev) => ({ ...prev, selectedFileIndex: index, originalImageUrl: prev.uploadedFiles[index]?.url || null }))}
+            onSelectFile={(index) => {
+              const selectedFile = state.uploadedFiles[index];
+              const isVideo = selectedFile?.mediaType === 'Video';
+              const newFormat = isVideo ? 'MP4' : 'PNG';
+              setState((prev) => ({
+                ...prev,
+                selectedFileIndex: index,
+                originalImageUrl: prev.uploadedFiles[index]?.url || null,
+                jobSettings: { ...prev.jobSettings, format: newFormat },
+              }));
+            }}
             onAddMore={(file) => handleUpload(file, true)}
             settings={state.jobSettings}
             onSettingsChange={handleUpdateSettings}
             onEnhance={handleStartProcessing}
+            isAuthenticated={state.isAuthenticated}
+            onLogout={handleLogout}
           />
         );
       case 'processing':

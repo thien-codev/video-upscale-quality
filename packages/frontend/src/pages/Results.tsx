@@ -86,9 +86,10 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
       const a = document.createElement('a');
       a.href = url;
 
-      // Extract the actual file extension from input_filename
-      const originalExt = currentJob.input_filename.split('.').pop() || 'jpg';
-      a.download = `${currentJob.input_filename.split('.')[0]}_upscaled.${originalExt}`;
+      // Get output format from job config, or use input file type as fallback
+      const outputFormat = currentJob.config?.output_format || currentJob.input_filename.split('.').pop() || 'jpg';
+      const baseFilename = currentJob.input_filename.split('.')[0];
+      a.download = `${baseFilename}_upscaled.${outputFormat.toLowerCase()}`;
 
       document.body.appendChild(a);
       a.click();

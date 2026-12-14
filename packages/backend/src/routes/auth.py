@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import User
+from ..models import User, CreditWallet, CreditTransaction
 from ..schemas import UserRegisterRequest, UserLoginRequest, TokenResponse, UserResponse
 from ..security import hash_password, verify_password, create_access_token, get_current_user
 
@@ -53,6 +53,26 @@ async def register(
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
+
+    # Give free credits to new user (30 credits = enough for 2x upscale of 2MB image, 2 times)
+    # Calculation: (Base:10 + FileSize:1 + Scale:4) × 2 jobs = 30 credits
+    free_credits = 30.0
+    credit_wallet = CreditWallet(
+        user_id=new_user.id,
+        subscription_credits=free_credits,
+        purchased_credits=0.0,
+    )
+    db.add(credit_wallet)
+
+    # Create transaction record for free credits
+    transaction = CreditTransaction(
+        user_id=new_user.id,
+        transaction_type="grant",
+        credit_amount=free_credits,
+        description="Welcome bonus: Free upscaling credits",
+    )
+    db.add(transaction)
+    db.commit()
 
     # Create access token
     access_token = create_access_token(new_user.id)

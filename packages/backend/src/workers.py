@@ -9,7 +9,7 @@ from uuid import UUID
 
 from .celery_app import celery_app
 from .db import SessionLocal
-from .models import ProcessingJob, JobEvent
+from .models import ProcessingJob, JobEvent, CreditTransaction, CreditWallet
 from .config import get_settings
 from .processors.local import LocalImageUpscaler, LocalVideoUpscaler
 from .processors.base import ImageUpscaleConfig, VideoUpscaleConfig
@@ -95,7 +95,13 @@ def process_image_upscale(self, job_id: str):
         scale = job.config.get('scale', 4)
         resolution_suffix = get_resolution_suffix(scale, file_type="image")
 
-        output_filename = f"{original_filename.stem}{resolution_suffix}{original_filename.suffix}"
+        # Get output format from config, use original extension as fallback
+        output_format = job.config.get('output_format', original_filename.suffix.lstrip('.')).lower()
+        # Ensure output format doesn't have a leading dot
+        if output_format.startswith('.'):
+            output_format = output_format[1:]
+
+        output_filename = f"{original_filename.stem}{resolution_suffix}.{output_format}"
         output_path = output_dir / output_filename
 
         # Upscale with progress callback
@@ -137,8 +143,20 @@ def process_image_upscale(self, job_id: str):
         job.processing_time_seconds = result['processing_time_seconds']
         job.progress_percentage = 100
 
-        # Finalize credits (assume already reserved, now consume)
+        # Finalize credits (consume reserved credits)
         job.credits_consumed = job.credits_reserved
+
+        # Create consumption transaction if user has credits
+        if job.user_id and job.credits_reserved > 0:
+            transaction = CreditTransaction(
+                user_id=job.user_id,
+                job_id=job.id,
+                transaction_type="consume",
+                credit_amount=-job.credits_reserved,
+                description=f"Consumed {job.credits_reserved} credits for {job.job_type}",
+            )
+            db.add(transaction)
+            logger.info(f"Consumed {job.credits_reserved} credits for user {job.user_id}")
 
         db.commit()
 
@@ -162,6 +180,22 @@ def process_image_upscale(self, job_id: str):
 
             # Refund credits on failure
             job.credits_consumed = 0.0
+
+            # Refund reserved credits to user
+            if job.user_id and job.credits_reserved > 0:
+                wallet = db.query(CreditWallet).filter(CreditWallet.user_id == job.user_id).first()
+                if wallet:
+                    wallet.subscription_credits += job.credits_reserved
+
+                    transaction = CreditTransaction(
+                        user_id=job.user_id,
+                        job_id=job.id,
+                        transaction_type="refund",
+                        credit_amount=job.credits_reserved,
+                        description=f"Refunded {job.credits_reserved} credits due to job failure",
+                    )
+                    db.add(transaction)
+                    logger.info(f"Refunded {job.credits_reserved} credits to user {job.user_id}")
 
             db.commit()
 
@@ -222,13 +256,19 @@ def process_video_upscale(self, job_id: str):
         # Use original uploaded filename, not temp filename
         original_filename = Path(job.input_filename)
 
+        # Get output format from config, use original extension as fallback
+        output_format = job.config.get('output_format', original_filename.suffix.lstrip('.')).lower()
+        # Ensure output format doesn't have a leading dot
+        if output_format.startswith('.'):
+            output_format = output_format[1:]
+
         # Map scale to resolution suffix and determine which upscaler to use
         scale = job.config.get('scale', 4)
         # Ensure scale is int (may come as string from form)
         if isinstance(scale, str):
             scale = int(scale)
 
-        logger.info(f"Video upscaling: scale={scale}, filename={original_filename}")
+        logger.info(f"Video upscaling: scale={scale}, filename={original_filename}, format={output_format}")
         resolution_suffix = get_resolution_suffix(scale, file_type="video")
         logger.info(f"Generated suffix: {resolution_suffix}")
         base_name = f"{original_filename.stem}{resolution_suffix}"
@@ -236,17 +276,17 @@ def process_video_upscale(self, job_id: str):
         # Determine output paths based on scale
         if scale == 2:
             # HD (1080p) output only
-            output_1080p = output_dir / f"{original_filename.stem}_1080p{original_filename.suffix}"
+            output_1080p = output_dir / f"{original_filename.stem}_1080p.{output_format}"
             output_4k = None
             output_2k = None
         elif scale == 3:
             # 2K output only
-            output_2k = output_dir / f"{base_name}{original_filename.suffix}"
+            output_2k = output_dir / f"{base_name}.{output_format}"
             output_1080p = None
             output_4k = None
         elif scale == 4:
             # 4K output only
-            output_4k = output_dir / f"{original_filename.stem}_4k{original_filename.suffix}"
+            output_4k = output_dir / f"{original_filename.stem}_4k.{output_format}"
             output_1080p = None
             output_2k = None
 
@@ -338,8 +378,20 @@ def process_video_upscale(self, job_id: str):
         job.processing_time_seconds = result['processing_time_seconds']
         job.progress_percentage = 100
 
-        # Finalize credits
+        # Finalize credits (consume reserved credits)
         job.credits_consumed = job.credits_reserved
+
+        # Create consumption transaction if user has credits
+        if job.user_id and job.credits_reserved > 0:
+            transaction = CreditTransaction(
+                user_id=job.user_id,
+                job_id=job.id,
+                transaction_type="consume",
+                credit_amount=-job.credits_reserved,
+                description=f"Consumed {job.credits_reserved} credits for {job.job_type}",
+            )
+            db.add(transaction)
+            logger.info(f"Consumed {job.credits_reserved} credits for user {job.user_id}")
 
         db.commit()
 
@@ -364,6 +416,22 @@ def process_video_upscale(self, job_id: str):
 
             # Refund credits on failure
             job.credits_consumed = 0.0
+
+            # Refund reserved credits to user
+            if job.user_id and job.credits_reserved > 0:
+                wallet = db.query(CreditWallet).filter(CreditWallet.user_id == job.user_id).first()
+                if wallet:
+                    wallet.subscription_credits += job.credits_reserved
+
+                    transaction = CreditTransaction(
+                        user_id=job.user_id,
+                        job_id=job.id,
+                        transaction_type="refund",
+                        credit_amount=job.credits_reserved,
+                        description=f"Refunded {job.credits_reserved} credits due to job failure",
+                    )
+                    db.add(transaction)
+                    logger.info(f"Refunded {job.credits_reserved} credits to user {job.user_id}")
 
             db.commit()
 
