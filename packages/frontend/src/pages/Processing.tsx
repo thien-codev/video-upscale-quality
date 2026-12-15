@@ -1,28 +1,57 @@
 import React, { useState, useEffect } from 'react';
 import { Header, Button, ProgressBar } from '../components';
 import { theme } from '../theme';
-import { Job } from '../services/api';
+import { Job, jobsAPI } from '../services/api';
 
 interface ProcessingProps {
   onNavigate: (page: string) => void;
   currentJob: Job | null;
+  onJobUpdate?: (job: Job) => void;
 }
 
-export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob }) => {
+export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, onJobUpdate }) => {
   const [progress, setProgress] = useState(currentJob?.progress_percentage || 0);
   const [elapsed, setElapsed] = useState(0);
+  const [job, setJob] = useState(currentJob);
 
   useEffect(() => {
     if (!currentJob) return;
 
     setProgress(currentJob.progress_percentage);
+    setJob(currentJob);
+
+    // Poll for job updates every 1 second
+    const pollInterval = setInterval(async () => {
+      try {
+        const updatedJob = await jobsAPI.getJob(currentJob.id);
+        setJob(updatedJob);
+        setProgress(updatedJob.progress_percentage || 0);
+
+        // Notify parent of job update
+        if (onJobUpdate) {
+          onJobUpdate(updatedJob);
+        }
+
+        // Auto-navigate to results when complete
+        if (updatedJob.status === 'completed') {
+          setTimeout(() => onNavigate('results'), 500);
+        } else if (updatedJob.status === 'failed') {
+          setTimeout(() => onNavigate('results'), 500);
+        }
+      } catch (error) {
+        console.error('Failed to poll job status:', error);
+      }
+    }, 1000);
 
     const timer = setInterval(() => {
       setElapsed((e) => e + 1);
     }, 1000);
 
-    return () => clearInterval(timer);
-  }, [currentJob]);
+    return () => {
+      clearInterval(pollInterval);
+      clearInterval(timer);
+    };
+  }, [currentJob, onJobUpdate, onNavigate]);
 
   const steps = ['Queued', 'Analyzing input', 'Denoising', 'Upscaling', 'Face enhancement', 'Encoding output'];
   const currentStep = Math.floor((progress || 0) / 15);
@@ -63,7 +92,7 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob }
 
       <main className="processing-main" style={{ maxWidth: '760px', width: '100%', margin: '0 auto', padding: `64px ${theme.spacing.xxxl}`, boxSizing: 'border-box' }}>
         <div className="processing-label" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '14px', letterSpacing: '.08em', textTransform: 'uppercase', color: '#416180' }}>
-          Processing · {currentJob.input_filename}
+          Processing · {job?.input_filename || currentJob?.input_filename}
         </div>
 
         <h2 className="processing-heading" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '44px', margin: `${theme.spacing.md} 0 ${theme.spacing.xxxl}` }}>
@@ -73,7 +102,7 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob }
         <ProgressBar percentage={progress} />
 
         <div className="processing-info" style={{ fontFamily: theme.fonts.mono, fontSize: '12px', color: theme.colors.textMuted, marginTop: theme.spacing.md, marginBottom: `${theme.spacing.xxxl} * 1.75` }}>
-          Progress: {Math.round(progress)}% · Elapsed: {elapsed}s · Status: {currentJob.status}
+          Progress: {Math.round(progress)}% · Elapsed: {elapsed}s · Status: {job?.status || currentJob?.status}
         </div>
 
         {/* Steps */}

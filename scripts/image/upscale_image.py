@@ -8,8 +8,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageEnhance
 
+# Flush output immediately for real-time progress
+def print_progress(msg):
+    print(msg)
+    sys.stdout.flush()
 
-def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int = 256, denoise_strength: float = 0.5, sharpening: float = 0.0) -> None:
+
+def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int = 256, denoise_strength: float = 0.5, sharpening: float = 0.0, output_format: str = None) -> None:
     """Upscale a single image using Real-ESRGAN MLX with optional sharpening."""
 
     print(f"🖼️  Upscaling image: {input_path}")
@@ -37,6 +42,7 @@ def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int
     # Handle 8x as double upscaling (4x + 2x)
     if scale == 8:
         print(f"🔧 Loading Real-ESRGAN MLX (8x = 4x + 2x)...")
+        print_progress("PROGRESS: 10")
 
         # First pass: 4x upscaling
         upsampler_4x = make_upsampler(
@@ -48,6 +54,7 @@ def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int
         img_array = np.array(img)
         print(f"⚡ First pass: Upscaling 4x...")
         upscaled_4x_array, _ = upsampler_4x.enhance(img_array)
+        print_progress("PROGRESS: 50")
 
         # Second pass: 2x upscaling on the 4x result
         upsampler_2x = make_upsampler(
@@ -58,11 +65,13 @@ def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int
 
         print(f"⚡ Second pass: Upscaling 2x...")
         upscaled_array, _ = upsampler_2x.enhance(upscaled_4x_array)
+        print_progress("PROGRESS: 75")
 
         upscaled_img = Image.fromarray(upscaled_array)
     else:
         # Initialize upscaler for 2x, 3x, or 4x
         print(f"🔧 Loading Real-ESRGAN MLX...")
+        print_progress("PROGRESS: 10")
         if scale == 2:
             model_name = "RealESRGAN_x2plus"
         elif scale == 3:
@@ -78,11 +87,13 @@ def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int
 
         # Convert PIL to numpy array (RGB)
         img_array = np.array(img)
+        print_progress("PROGRESS: 25")
 
         # Upscale
         actual_scale = 4 if scale == 3 else scale
         print(f"⚡ Upscaling ({actual_scale}x)...")
         upscaled_array, _ = upsampler.enhance(img_array)
+        print_progress("PROGRESS: 60")
 
         # Convert back to PIL
         upscaled_img = Image.fromarray(upscaled_array)
@@ -94,6 +105,8 @@ def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int
             upscaled_img = upscaled_img.resize((target_width, target_height), Image.Resampling.LANCZOS)
             print(f"📉 Downscaled to 3x")
 
+        print_progress("PROGRESS: 75")
+
     # Apply sharpening if requested (slider 0-100 → factor 1.0-2.0)
     if sharpening > 0:
         sharpening_factor = 1.0 + (sharpening / 100.0)
@@ -101,9 +114,21 @@ def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int
         enhancer = ImageEnhance.Sharpness(upscaled_img)
         upscaled_img = enhancer.enhance(sharpening_factor)
 
+    print_progress("PROGRESS: 90")
+
     # Save
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    upscaled_img.save(output_path, quality=95)
+
+    # Determine format from output_format param or file extension
+    fmt = output_format or output_path.suffix.lstrip('.').upper()
+    if fmt.lower() in ['jpg', 'jpeg']:
+        upscaled_img.save(output_path, format='JPEG', quality=95)
+    elif fmt.lower() == 'png':
+        upscaled_img.save(output_path, format='PNG')
+    else:
+        upscaled_img.save(output_path, quality=95)
+
+    print_progress("PROGRESS: 100")
 
     print(f"✅ Output: {upscaled_img.size[0]}×{upscaled_img.size[1]} ({output_path.stat().st_size / 1024 / 1024:.1f} MB)")
     print(f"📁 Saved to: {output_path}")
@@ -120,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tile", type=int, default=256, help="Tile size for processing")
     parser.add_argument("--denoise-strength", type=float, default=0.5, help="Denoise strength (0=max, 1=preserve noise)")
     parser.add_argument("--sharpening", type=float, default=0.0, help="Sharpening strength (0-100, 0=none, 100=max)")
+    parser.add_argument("--output-format", type=str, default=None, help="Output format (jpg, png, webp, etc)")
 
     args = parser.parse_args(argv)
 
@@ -129,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
 
     output_path = args.output or input_path.with_stem(f"{input_path.stem}_{args.scale}x")
 
-    upscale_image(input_path, output_path, args.scale, args.tile, args.denoise_strength, args.sharpening)
+    upscale_image(input_path, output_path, args.scale, args.tile, args.denoise_strength, args.sharpening, args.output_format)
     return 0
 
 

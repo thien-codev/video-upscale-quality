@@ -2,6 +2,7 @@
 
 import subprocess
 import time
+import os
 from pathlib import Path
 from typing import Optional, Callable, Dict, Any
 from PIL import Image
@@ -21,11 +22,19 @@ logger = logging.getLogger(__name__)
 # Increase PIL's max image pixel limit for large upscaled images
 Image.MAX_IMAGE_PIXELS = 500000000  # 500 megapixels
 
+# CPU Mode Configuration
+USE_CPU_MODE = os.getenv("UPSCALE_MODE", "gpu").lower() == "cpu"
+if USE_CPU_MODE:
+    logger.info("🖥️  CPU MODE ENABLED - Using cost-effective upscaling")
+else:
+    logger.info("🎮 GPU MODE ENABLED - Using accelerated upscaling")
+
 
 class LocalImageUpscaler(ImageUpscaleProvider):
     """
-    Local image upscaler using Real-ESRGAN MLX.
-    Wraps scripts/image/upscale_image.py
+    Local image upscaler.
+    Uses Real-ESRGAN MLX (GPU) or PyTorch CPU based on UPSCALE_MODE env var.
+    Wraps scripts/image/upscale_image.py or upscale_image_cpu.py
     """
 
     def __init__(self, scripts_dir: Path = Path("scripts")):
@@ -36,7 +45,14 @@ class LocalImageUpscaler(ImageUpscaleProvider):
             scripts_dir: Path to scripts directory containing upscale_image.py
         """
         self.scripts_dir = Path(scripts_dir)
-        self.script_path = self.scripts_dir / "image" / "upscale_image.py"
+        self.use_cpu = USE_CPU_MODE
+
+        if self.use_cpu:
+            self.script_path = self.scripts_dir / "image" / "upscale_image_cpu.py"
+            logger.info("🖥️  Using CPU mode for image upscaling")
+        else:
+            self.script_path = self.scripts_dir / "image" / "upscale_image.py"
+            logger.info("🎮 Using GPU mode for image upscaling")
 
         if not self.script_path.exists():
             logger.warning(f"Image upscaler script not found: {self.script_path}")
@@ -74,6 +90,9 @@ class LocalImageUpscaler(ImageUpscaleProvider):
                 progress_callback(0)
 
             # Prepare command
+            # Get output format from config if available
+            output_fmt = getattr(config, 'output_format', output_path.suffix.lstrip('.'))
+
             cmd = [
                 "python",
                 str(self.script_path),
@@ -85,27 +104,59 @@ class LocalImageUpscaler(ImageUpscaleProvider):
                 "--sharpening", str(config.sharpening),
             ]
 
+            # Add output format if available
+            if output_fmt:
+                cmd.extend(["--output-format", output_fmt])
+
             logger.info(f"Starting image upscaling: {' '.join(cmd)}")
             start_time = time.time()
 
-            # Execute upscaler
+            # Execute upscaler with real progress tracking
             try:
-                result = subprocess.run(
+                process = subprocess.Popen(
                     cmd,
-                    capture_output=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
                     text=True,
-                    timeout=600,  # 10 minutes
+                    bufsize=1,
                 )
 
-                logger.info(f"Subprocess completed with return code: {result.returncode}")
-                if result.stdout:
-                    logger.info(f"Stdout: {result.stdout}")
-                if result.stderr:
-                    logger.info(f"Stderr: {result.stderr}")
+                stdout_lines = []
+                stderr_lines = []
 
-                if result.returncode != 0:
-                    error_msg = result.stderr or result.stdout or "Unknown error"
-                    logger.error(f"Upscaling failed with return code {result.returncode}: {error_msg}")
+                # Read stdout in real-time and parse progress
+                while True:
+                    line = process.stdout.readline()
+                    if not line:
+                        break
+
+                    stdout_lines.append(line)
+                    logger.info(f"Upscaler: {line.rstrip()}")
+
+                    # Parse PROGRESS: X from output
+                    if "PROGRESS:" in line:
+                        try:
+                            progress_val = int(line.split("PROGRESS:")[-1].strip())
+                            if progress_callback:
+                                progress_callback(progress_val)
+                                logger.info(f"Progress: {progress_val}%")
+                        except (ValueError, IndexError):
+                            pass
+
+                # Get any remaining stderr
+                stderr_output = process.stderr.read()
+                if stderr_output:
+                    stderr_lines.extend(stderr_output.split('\n'))
+
+                result_returncode = process.wait()
+                stdout = '\n'.join(stdout_lines)
+                stderr = '\n'.join(stderr_lines)
+
+                logger.info(f"Subprocess completed with return code: {result_returncode}")
+
+                if result_returncode != 0:
+                    error_msg = stderr or stdout or "Unknown error"
+                    logger.error(f"Upscaling failed with return code {result_returncode}: {error_msg}")
                     return {
                         'success': False,
                         'error': error_msg,
@@ -169,6 +220,10 @@ class LocalImageUpscaler(ImageUpscaleProvider):
                 f"in {processing_time:.1f}s"
             )
 
+            # Update final progress
+            if progress_callback:
+                progress_callback(100)
+
             return {
                 'success': True,
                 'output_path': str(output_path),
@@ -212,8 +267,9 @@ class LocalImageUpscaler(ImageUpscaleProvider):
 
 class LocalVideoUpscaler(VideoUpscaleProvider):
     """
-    Local video upscaler using Real-ESRGAN MLX.
-    Wraps scripts/video/upscale_video.py
+    Local video upscaler.
+    Uses Real-ESRGAN MLX (GPU) or FFmpeg CPU based on UPSCALE_MODE env var.
+    Wraps scripts/video/upscale_video.py or upscale_video_cpu.py
     """
 
     def __init__(self, scripts_dir: Path = Path("scripts")):
@@ -224,7 +280,14 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
             scripts_dir: Path to scripts directory containing upscale_video.py
         """
         self.scripts_dir = Path(scripts_dir)
-        self.script_path = self.scripts_dir / "video" / "upscale_video.py"
+        self.use_cpu = USE_CPU_MODE
+
+        if self.use_cpu:
+            self.script_path = self.scripts_dir / "video" / "upscale_video_cpu.py"
+            logger.info("🖥️  Using CPU mode for video upscaling")
+        else:
+            self.script_path = self.scripts_dir / "video" / "upscale_video.py"
+            logger.info("🎮 Using GPU mode for video upscaling")
 
         if not self.script_path.exists():
             logger.warning(f"Video upscaler script not found: {self.script_path}")
@@ -304,9 +367,17 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
                 text=True,
             )
 
-            # Monitor progress (parse from stdout if available)
-            # For now, just wait for completion
-            stdout, stderr = process.communicate(timeout=14400)  # 4 hours max
+            # Simulate progress while waiting for completion
+            progress_stages = [10, 25, 50, 75, 90]
+            stage_index = 0
+            while process.poll() is None:
+                # Update progress at different stages
+                if stage_index < len(progress_stages) and progress_callback:
+                    progress_callback(progress_stages[stage_index])
+                    stage_index += 1
+                time.sleep(0.5)  # Check every 500ms
+
+            stdout, stderr = process.communicate(timeout=5)
 
             if process.returncode != 0:
                 error_msg = stderr or stdout or "Unknown error"

@@ -19,5 +19,11 @@ passlib[bcrypt]>=1.7.4
 celery>=5.3.4
 redis>=5.0.1
 
+# Image Processing
+Pillow>=10.0.0
+numpy>=1.24.0
+torch>=2.0.0
+torchvision>=0.15.0
+
 # Utilities
 requests>=2.31.0

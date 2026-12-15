@@ -111,14 +111,17 @@ def process_image_upscale(self, job_id: str):
             publish_job_event(job_id_uuid, 'progress', progress=progress)
 
         # Convert dict config to ImageUpscaleConfig object
+        scale_from_config = job.config.get('scale', 4)
         config = ImageUpscaleConfig(
-            scale_factor=job.config.get('scale', 4),
+            scale_factor=scale_from_config,
             denoise_strength=job.config.get('denoise_strength', 0.0),
-            sharpening=job.config.get('sharpening', 0.0)
+            sharpening=job.config.get('sharpening', 0.0),
+            output_format=job.config.get('output_format', None)
         )
 
+        logger.info(f"🔍 DEBUG: job.config={job.config}")
         logger.info(f"Starting image upscale: input={input_path}, output={output_path}")
-        logger.info(f"Config: scale={config.scale_factor}, denoise={config.denoise_strength}, sharpening={config.sharpening}")
+        logger.info(f"Config: scale={config.scale_factor} (from config: {scale_from_config}), denoise={config.denoise_strength}, sharpening={config.sharpening}")
 
         result = upscaler.upscale(
             input_path=input_path,
@@ -148,15 +151,22 @@ def process_image_upscale(self, job_id: str):
 
         # Create consumption transaction if user has credits
         if job.user_id and job.credits_reserved > 0:
+            # Get wallet to record balance
+            wallet = db.query(CreditWallet).filter(CreditWallet.user_id == job.user_id).first()
+            balance_before = wallet.total_credits if wallet else 0
+            balance_after = balance_before - job.credits_reserved
+
             transaction = CreditTransaction(
                 user_id=job.user_id,
                 job_id=job.id,
                 transaction_type="consume",
                 credit_amount=-job.credits_reserved,
+                balance_before=balance_before,
+                balance_after=balance_after,
                 description=f"Consumed {job.credits_reserved} credits for {job.job_type}",
             )
             db.add(transaction)
-            logger.info(f"Consumed {job.credits_reserved} credits for user {job.user_id}")
+            logger.info(f"Consumed {job.credits_reserved} credits for user {job.user_id}. Balance: {balance_before} → {balance_after}")
 
         db.commit()
 
@@ -383,15 +393,22 @@ def process_video_upscale(self, job_id: str):
 
         # Create consumption transaction if user has credits
         if job.user_id and job.credits_reserved > 0:
+            # Get wallet to record balance
+            wallet = db.query(CreditWallet).filter(CreditWallet.user_id == job.user_id).first()
+            balance_before = wallet.total_credits if wallet else 0
+            balance_after = balance_before - job.credits_reserved
+
             transaction = CreditTransaction(
                 user_id=job.user_id,
                 job_id=job.id,
                 transaction_type="consume",
                 credit_amount=-job.credits_reserved,
+                balance_before=balance_before,
+                balance_after=balance_after,
                 description=f"Consumed {job.credits_reserved} credits for {job.job_type}",
             )
             db.add(transaction)
-            logger.info(f"Consumed {job.credits_reserved} credits for user {job.user_id}")
+            logger.info(f"Consumed {job.credits_reserved} credits for user {job.user_id}. Balance: {balance_before} → {balance_after}")
 
         db.commit()
 

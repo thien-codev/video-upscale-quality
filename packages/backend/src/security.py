@@ -95,7 +95,7 @@ def verify_token(token: str) -> dict:
         )
 
 
-async def get_current_user(credentials: HTTPAuthCredentials = Depends(security)) -> UUID:
+async def get_current_user(credentials=Depends(security)) -> UUID:
     """
     Dependency to get current authenticated user.
 

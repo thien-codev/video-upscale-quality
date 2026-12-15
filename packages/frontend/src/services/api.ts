@@ -1,6 +1,6 @@
 import toast from 'react-hot-toast';
 
-const API_URL = 'http://localhost:5001/api/v1';
+export const API_URL = 'http://localhost:5001/api/v1';
 
 export interface LoginResponse {
   access_token: string;
@@ -31,6 +31,16 @@ export interface CreateJobResponse {
   status: string;
   job_type: string;
   input_filename: string;
+  input_file_type: string;
+  output_file_path?: string | null;
+  progress_percentage: number;
+  credits_reserved: number;
+  credits_consumed: number;
+  estimated_remaining_seconds?: number | null;
+  error_message?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  completed_at?: string | null;
 }
 
 let onTokenExpired: (() => void) | null = null;
@@ -101,16 +111,25 @@ export const authAPI = {
 export const jobsAPI = {
   createJob: async (file: File, scale: string = '4x', denoise: number = 40, sharpening: number = 30, faceEnhance: boolean = false, format: string = 'PNG'): Promise<CreateJobResponse> => {
     const formData = new FormData();
+    const scaleValue = scale.replace('x', '');
+    console.log(`🔍 DEBUG: createJob - scale input='${scale}', after replace='${scaleValue}'`);
     formData.append('file', file);
-    formData.append('scale', scale.replace('x', ''));
+    formData.append('scale', scaleValue);
     formData.append('denoise', denoise.toString());
     formData.append('sharpening', sharpening.toString());
     formData.append('face_enhance_enabled', faceEnhance ? 'true' : 'false');
     formData.append('output_format', format.toLowerCase());
 
+    // Build headers - include auth if available, but don't fail if not
+    const headers: HeadersInit = {};
+    const token = getToken();
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
     const response = await fetch(`${API_URL}/jobs`, {
       method: 'POST',
-      headers: { 'Authorization': `Bearer ${getToken()}` },
+      headers,
       body: formData,
     });
 

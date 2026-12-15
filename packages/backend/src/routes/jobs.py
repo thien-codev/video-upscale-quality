@@ -74,7 +74,6 @@ async def create_job(
     - **Free tier** (scale=2/HD): No authentication required
     - **Pro tier** (scale=4/2K, scale=8/4K): Requires login
     """
-
     # Try to get current user (optional)
     user_id: Optional[UUID] = None
     auth_header = request.headers.get("authorization")
@@ -226,15 +225,8 @@ async def create_job(
 
         # Reserve credits if user is authenticated
         if user_id and credits_required > 0:
-            # Create credit transaction record
-            transaction = CreditTransaction(
-                user_id=user_id,
-                job_id=job.id,
-                transaction_type="reserve",
-                credit_amount=-credits_required,  # Negative for deductions
-                description=f"{job_type}: {file_size_mb:.2f}MB, {scale}x scale",
-            )
-            db.add(transaction)
+            # Get balance before deduction
+            balance_before = wallet.total_credits
 
             # Update wallet - deduct from subscription credits first, then purchased
             if wallet.subscription_credits >= credits_required:
@@ -244,8 +236,22 @@ async def create_job(
                 wallet.subscription_credits = 0.0
                 wallet.purchased_credits = max(0, wallet.purchased_credits - remaining)
 
+            # Calculate balance after deduction
+            balance_after = wallet.total_credits
+
+            # Create credit transaction record with balances
+            transaction = CreditTransaction(
+                user_id=user_id,
+                job_id=job.id,
+                transaction_type="reserve",
+                credit_amount=-credits_required,  # Negative for deductions
+                balance_before=balance_before,
+                balance_after=balance_after,
+                description=f"{job_type}: {file_size_mb:.2f}MB, {scale}x scale",
+            )
+            db.add(transaction)
             db.commit()
-            logger.info(f"Reserved {credits_required} credits for job {job.id}")
+            logger.info(f"Reserved {credits_required} credits for job {job.id}. Balance: {balance_before} → {balance_after}")
 
         # Queue to Celery worker
         try:
@@ -265,13 +271,36 @@ async def create_job(
         return job
 
     except Exception as e:
-        # Clean up file if something goes wrong
+        logger.error(f"Error creating job: {str(e)}", exc_info=True)
         try:
             if 'input_file_path' in locals():
                 Path(input_file_path).unlink(missing_ok=True)
         except:
             pass
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to create job")
+
+
+@router.post("/debug-create", response_model=ProcessingJobResponse)
+async def debug_create_job(db: Session = Depends(get_db)):
+    """Debug endpoint to test job creation."""
+    from src.models import User
+    user = db.query(User).filter(User.email == "test@example.com").first()
+
+    job = ProcessingJob(
+        user_id=user.id if user else None,
+        job_type="image_upscale",
+        status="pending",
+        input_filename="debug.jpg",
+        input_file_type="image",
+        input_file_path="/tmp/test.jpg",
+        config={"scale": 4, "output_format": "png"},
+        credits_reserved=18.0,
+        retention_until=datetime.utcnow() + timedelta(hours=24),
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    return job
 
 
 @router.get("/{job_id}", response_model=ProcessingJobResponse)

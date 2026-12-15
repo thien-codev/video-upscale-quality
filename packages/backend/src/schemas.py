@@ -102,6 +102,7 @@ class ProcessingJobResponse(BaseModel):
     created_at: datetime
     started_at: Optional[datetime]
     completed_at: Optional[datetime]
+    config: Optional[dict] = None  # Job configuration including output_format
 
     class Config:
         from_attributes = True

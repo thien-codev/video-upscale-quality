@@ -142,6 +142,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSign
           { name: 'Upscaler', page: 'home' },
           { name: 'Pricing', page: 'pricing' },
           { name: 'Examples', page: 'examples' },
+          { name: 'Settings', page: 'settings' },
         ].map((item) => (
           <button
             key={item.name}

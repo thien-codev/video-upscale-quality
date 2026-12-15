@@ -312,7 +312,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
               Upscaling Factor
             </div>
             <div className="uploaded-buttons-group" style={{ display: 'flex', gap: theme.spacing.sm }}>
-              {['2x', '4x', '8x'].map((scale) => (
+              {(selectedFile.mediaType === 'Video' ? ['2x', '3x', '4x'] : ['2x', '4x', '8x']).map((scale) => (
                 <button
                   key={scale}
                   onClick={() => onSettingsChange({ scale })}

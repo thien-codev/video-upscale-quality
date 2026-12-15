@@ -1,0 +1,106 @@
+╔═══════════════════════════════════════════════════════════════════════════╗
+║                    UPSCALING OUTPUT SIZE QUICK CHECK                       ║
+║                                                                             ║
+║  Test Image: 1024×768 px | 553 KB                                         ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ SCALE 2x (HD) - FREE TIER                                                   │
+├─────────────────────────────────────────────────────────────────────────────┤
+│ INPUT:                                                                      │
+│    • Input Size: 553 KB                                                     │
+│    • Input Dimensions: 1024 × 768 px                                        │
+│                                                                              │
+│ ✅ CORRECT OUTPUT:                                                          │
+│    • Output Dimensions: 2048 × 1536 px                                      │
+│    • Output File Size: 2.0 - 3.5 MB                                         │
+│    • Size Ratio: 3.6 - 6.3x (of 553 KB)                                     │
+│    • Calculation: Output Size ÷ 553 KB = 3.6 to 6.3                         │
+│                                                                              │
+│ ❌ BUG (2x→4x):                                                             │
+│    • Output Dimensions: 4096 × 3072 px ← TOO BIG!                           │
+│    • Output File Size: 15+ MB ← TOO LARGE!                                  │
+│    • Size Ratio: 27x (of 553 KB) ← WAY TOO MUCH!                            │
+│    • Calculation: 15 MB ÷ 553 KB = 27x (should be 3-6x!)                    │
+│                                                                              │
+│ HOW TO CHECK:                                                               │
+│   1. Upload your test image (note its size)                                 │
+│   2. Select 2x                                                              │
+│   3. Process                                                                │
+│   4. Check output dimensions & file size in results                         │
+│   5. Calculate ratio: Output Size ÷ Input Size                              │
+│   6. If ratio = 3-6x → ✅ CORRECT                                           │
+│   7. If ratio = 25+ → ❌ THE BUG (2x→4x)!                                    │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ SCALE 3x (2K) - VIDEO ONLY - FREE TIER                                      │
+├─────────────────────────────────────────────────────────────────────────────┤
+│ INPUT: 553 KB (1024 × 768 px)                                               │
+│ ✅ CORRECT OUTPUT:                                                          │
+│    • Output Dimensions: 3072 × 2304 px                                      │
+│    • Output File Size: 4.0 - 6.0 MB                                         │
+│    • Size Ratio: 7-10x (of 553 KB)                                          │
+│    • Calculation: Output Size ÷ 553 KB = 7 to 10                            │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ SCALE 4x (2K/4K) - PRO TIER (LOGIN REQUIRED)                                │
+├─────────────────────────────────────────────────────────────────────────────┤
+│ INPUT: 553 KB (1024 × 768 px)                                               │
+│ ✅ CORRECT OUTPUT:                                                          │
+│    • Output Dimensions: 4096 × 3072 px                                      │
+│    • Output File Size: 8.0 - 10.0 MB                                        │
+│    • Size Ratio: 14-16x (of 553 KB)                                         │
+│    • Calculation: Output Size ÷ 553 KB = 14 to 16                           │
+│                                                                              │
+│ ⚠️ WARNING: If you see this for 2x selection, it's the bug! ❌              │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ SCALE 8x (8K) - IMAGE ONLY - PRO TIER (LOGIN REQUIRED)                      │
+├─────────────────────────────────────────────────────────────────────────────┤
+│ INPUT: 553 KB (1024 × 768 px)                                               │
+│ ✅ CORRECT OUTPUT:                                                          │
+│    • Output Dimensions: 8192 × 6144 px                                      │
+│    • Output File Size: 30.0 - 45.0 MB                                       │
+│    • Size Ratio: 54-64x (of 553 KB)                                         │
+│    • Calculation: Output Size ÷ 553 KB = 54 to 64                           │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ QUICK BUG DETECTION                                                         │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│ Selected 2x? Check this:                                                    │
+│ ┌─────────────────────────────────────────────────────────────────────────┐ │
+│ │ Output Dimensions   │ Expected  │ Actual    │ Bug?                      │ │
+│ ├──────────────────────┼───────────┼───────────┼──────────────────────────┤ │
+│ │ Width               │ 2048      │ ____      │                          │ │
+│ │ Height              │ 1536      │ ____      │                          │ │
+│ │ File Size (MB)      │ 2-3.5     │ ____      │                          │ │
+│ └─────────────────────────────────────────────────────────────────────────┘ │
+│                                                                              │
+│ If Width = 4096 and Height = 3072 → YOU FOUND THE BUG! 🐛                  │
+│ If File Size > 10 MB → YOU FOUND THE BUG! 🐛                                │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+CALCULATION HELP:
+├─ Actual Scale = Output Width ÷ Input Width (1024)
+│  • If result = 2.0 ✅
+│  • If result = 4.0 ❌ (This is the bug!)
+│
+├─ File Size Ratio = Output Size ÷ Input Size (553 KB)
+│  • If ratio = 4-6x ✅ for 2x scale
+│  • If ratio = 27x ❌ (This is the bug!)
+│
+└─ Expected Range = Original × Scale² × 0.9
+   • 2x: 553 KB × 4 × 0.9 = ~2 MB ✅
+   • 4x: 553 KB × 16 × 0.9 = ~8 MB ✅
+
+═══════════════════════════════════════════════════════════════════════════════
+Your Current Status: Output is 15 MB from 553 KB input (27x ratio)
+                     This matches 4x upscaling, not 2x!
+                     THE 2x→4x BUG IS CONFIRMED ❌
+═══════════════════════════════════════════════════════════════════════════════

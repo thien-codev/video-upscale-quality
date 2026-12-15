@@ -7,6 +7,7 @@ import { Results } from './pages/Results';
 import { SignIn } from './pages/SignIn';
 import { Pricing } from './pages/Pricing';
 import { Examples } from './pages/Examples';
+import { Settings } from './pages/Settings';
 import { theme, globalStyles } from './theme';
 import { jobsAPI, Job, setTokenExpiredHandler } from './services/api';
 
@@ -97,16 +98,18 @@ function App() {
   const handleStartProcessing = async () => {
     if (state.selectedFileIndex < 0 || !state.uploadedFiles[state.selectedFileIndex]) return;
 
-    // Require login to process
-    if (!state.isAuthenticated) {
+    // Check scale - require login only for 4x/8x (Pro features)
+    const scaleNum = parseInt(state.jobSettings.scale) || 4;
+    console.log(`🔍 DEBUG: handleStartProcessing - jobSettings.scale='${state.jobSettings.scale}', scaleNum=${scaleNum}`);
+    if (!state.isAuthenticated && scaleNum >= 4) {
       navigate('signin');
       return;
     }
 
     try {
-      navigate('processing');
-
       const selectedFile = state.uploadedFiles[state.selectedFileIndex];
+
+      // Create the job
       const jobResponse = await jobsAPI.createJob(
         selectedFile.file,
         state.jobSettings.scale,
@@ -116,9 +119,19 @@ function App() {
         state.jobSettings.format
       );
 
-      // Poll for job completion
+      // Set the initial job and navigate to processing page
+      setState((prev) => ({
+        ...prev,
+        currentJob: jobResponse as any,
+        originalImageUrl: selectedFile.url
+      }));
+
+      // Navigate to processing page with the job info
+      navigate('processing');
+
+      // Poll for job completion in background
       const completedJob = await jobsAPI.pollJobStatus(jobResponse.id);
-      setState((prev) => ({ ...prev, currentJob: completedJob, originalImageUrl: selectedFile.url }));
+      setState((prev) => ({ ...prev, currentJob: completedJob }));
       navigate('results');
     } catch (error) {
       console.error('Processing error:', error);
@@ -183,7 +196,15 @@ function App() {
           />
         );
       case 'processing':
-        return <Processing onNavigate={navigate} currentJob={state.currentJob} />;
+        return (
+          <Processing
+            onNavigate={navigate}
+            currentJob={state.currentJob}
+            onJobUpdate={(updatedJob) => {
+              setState((prev) => ({ ...prev, currentJob: updatedJob }));
+            }}
+          />
+        );
       case 'results':
         return <Results onNavigate={navigate} currentJob={state.currentJob} originalImageUrl={state.originalImageUrl} onLogout={handleLogout} />;
       case 'signin':
@@ -192,6 +213,8 @@ function App() {
         return <Pricing onNavigate={navigate} isAuthenticated={state.isAuthenticated} />;
       case 'examples':
         return <Examples onNavigate={navigate} isAuthenticated={state.isAuthenticated} />;
+      case 'settings':
+        return <Settings onNavigate={navigate} isAuthenticated={state.isAuthenticated} onLogout={handleLogout} />;
       default:
         return <Home onNavigate={navigate} onUpload={handleUpload} isAuthenticated={state.isAuthenticated} />;
     }

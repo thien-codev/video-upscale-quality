@@ -39,7 +39,7 @@ class ProcessingJob(Base):
     __tablename__ = "processing_jobs"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)  # nullable for free tier (unauthenticated) users
 
     job_type = Column(String(50), nullable=False)  # 'image_upscale', 'video_upscale'
     status = Column(String(50), default="pending", nullable=False, index=True)  # pending, queued, processing, completed, failed

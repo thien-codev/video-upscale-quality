@@ -22,6 +22,7 @@ class ImageUpscaleConfig:
     denoise_strength: float = 0.5  # 0.0-1.0
     tile_size: int = 256
     sharpening: float = 0.0  # 0.0-100.0
+    output_format: str = None  # jpg, png, webp, etc
 
 
 @dataclass
