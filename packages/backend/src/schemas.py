@@ -3,24 +3,29 @@
 from datetime import datetime
 from uuid import UUID
 from typing import Optional, Any
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 
 # ============================================================================
 # Authentication Schemas
 # ============================================================================
 
-class UserRegisterRequest(BaseModel):
-    """User registration request."""
+USERNAME_PATTERN = r"^[A-Za-z0-9_.-]+$"
 
+
+class UserRegisterRequest(BaseModel):
+    """User registration request (username + email + password)."""
+
+    username: str = Field(min_length=3, max_length=50, pattern=USERNAME_PATTERN)
     email: EmailStr
-    password: str = Field(min_length=8, max_length=255)
-    username: Optional[str] = Field(None, min_length=3, max_length=255)
+    password: str = Field(min_length=8, max_length=72)
 
     @field_validator("password")
     @classmethod
     def validate_password(cls, v: str) -> str:
         """Validate password strength."""
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes")
         if not any(c.isupper() for c in v):
             raise ValueError("Password must contain at least one uppercase letter")
         if not any(c.isdigit() for c in v):
@@ -29,10 +34,32 @@ class UserRegisterRequest(BaseModel):
 
 
 class UserLoginRequest(BaseModel):
-    """User login request."""
+    """Login with username or email plus password.
 
-    email: EmailStr
-    password: str
+    `username` accepts either a username or an email address. `email` is kept
+    for older clients.
+    """
+
+    username: Optional[str] = Field(None, min_length=1, max_length=255)
+    email: Optional[str] = Field(None, min_length=1, max_length=255)
+    password: str = Field(min_length=1, max_length=255)
+
+    @model_validator(mode="after")
+    def require_identifier(self):
+        if not (self.username or self.email):
+            raise ValueError("username or email is required")
+        return self
+
+    @property
+    def identifier(self) -> str:
+        return (self.username or self.email or "").strip()
+
+
+class AuthConfigResponse(BaseModel):
+    """Which sign-in methods are available."""
+
+    password: bool = True
+    google: bool
 
 
 class TokenResponse(BaseModel):
@@ -49,6 +76,7 @@ class UserResponse(BaseModel):
     id: UUID
     email: str
     username: Optional[str]
+    auth_provider: str = "password"
     created_at: datetime
 
     class Config:

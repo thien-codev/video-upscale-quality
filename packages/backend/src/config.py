@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expiry_hours: int = 24
 
+    # Google OAuth (set via environment only; never commit real values)
+    google_client_id: Optional[str] = None
+    google_client_secret: Optional[str] = None
+    google_redirect_uri: str = "http://localhost:5001/auth/google/callback"
+    frontend_url: str = "http://localhost:5173"
+
     # CORS
     cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000", "http://localhost:8000", "http://localhost:8080", "file://"]
     cors_credentials: bool = True

@@ -18,7 +18,11 @@ class User(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     email = Column(String(255), unique=True, nullable=False, index=True)
     username = Column(String(255), unique=True, nullable=True)
-    password_hash = Column(String(255), nullable=False)
+    # bcrypt hash; NULL for accounts that only sign in with Google
+    password_hash = Column(String(255), nullable=True)
+    # Google OpenID Connect subject ID ("sub" claim); NULL for password-only accounts
+    google_sub = Column(String(255), unique=True, nullable=True, index=True)
+    auth_provider = Column(String(50), default="password", nullable=False)  # 'password' or 'google'
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

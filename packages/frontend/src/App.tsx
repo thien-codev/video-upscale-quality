@@ -33,9 +33,30 @@ interface AppState {
   };
 }
 
+// Google sign-in returns to the frontend with the result in the URL fragment:
+// #access_token=...&expires_in=... on success, #auth_error=... on failure.
+// Read it once at load, store the token, and remove it from the address bar.
+const consumeOAuthFragment = (): { error: string | null; signedIn: boolean } => {
+  const hash = window.location.hash.replace(/^#/, '');
+  if (!hash) return { error: null, signedIn: false };
+  const params = new URLSearchParams(hash);
+  const token = params.get('access_token');
+  const error = params.get('auth_error');
+  if (!token && !error) return { error: null, signedIn: false };
+  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  if (token) {
+    localStorage.setItem('token', token);
+    return { error: null, signedIn: true };
+  }
+  return { error, signedIn: false };
+};
+
+const oauthResult = consumeOAuthFragment();
+
 function App() {
+  const [authError] = useState<string | null>(oauthResult.error);
   const [state, setState] = useState<AppState>({
-    currentPage: 'home',
+    currentPage: oauthResult.error ? 'signin' : 'home',
     isAuthenticated: !!localStorage.getItem('token'),
     currentJob: null,
     uploadedFiles: [],
@@ -208,7 +229,7 @@ function App() {
       case 'results':
         return <Results onNavigate={navigate} currentJob={state.currentJob} originalImageUrl={state.originalImageUrl} onLogout={handleLogout} />;
       case 'signin':
-        return <SignIn onNavigate={navigate} onLogin={handleLogin} />;
+        return <SignIn onNavigate={navigate} onLogin={handleLogin} initialError={authError} />;
       case 'pricing':
         return <Pricing onNavigate={navigate} isAuthenticated={state.isAuthenticated} />;
       case 'examples':

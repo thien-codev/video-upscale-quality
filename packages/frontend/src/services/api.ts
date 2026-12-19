@@ -86,16 +86,58 @@ const getHeaders = (includeAuth = true) => {
   return headers;
 };
 
+// Backend origin (the Google OAuth routes live outside /api/v1)
+export const BACKEND_URL = API_URL.replace('/api/v1', '');
+export const GOOGLE_LOGIN_URL = `${BACKEND_URL}/auth/google/login`;
+
+// Turn a FastAPI error body into a readable message
+const errorMessage = async (response: Response, fallback: string): Promise<string> => {
+  try {
+    const body = await response.json();
+    if (typeof body.detail === 'string') return body.detail;
+    if (Array.isArray(body.detail) && body.detail.length > 0) {
+      return body.detail
+        .map((d: { msg?: string }) => (d.msg || '').replace(/^Value error, /, ''))
+        .filter(Boolean)
+        .join('. ') || fallback;
+    }
+  } catch {
+    // not JSON
+  }
+  return fallback;
+};
+
 // Auth API
 export const authAPI = {
-  login: async (email: string, password: string): Promise<LoginResponse> => {
+  // `identifier` is a username or an email address
+  login: async (identifier: string, password: string): Promise<LoginResponse> => {
     const response = await fetch(`${API_URL}/auth/login`, {
       method: 'POST',
       headers: getHeaders(false),
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ username: identifier, password }),
     });
-    if (!response.ok) throw new Error('Login failed');
+    if (!response.ok) throw new Error(await errorMessage(response, 'Login failed'));
     return response.json();
+  },
+
+  register: async (username: string, email: string, password: string): Promise<LoginResponse> => {
+    const response = await fetch(`${API_URL}/auth/register`, {
+      method: 'POST',
+      headers: getHeaders(false),
+      body: JSON.stringify({ username, email, password }),
+    });
+    if (!response.ok) throw new Error(await errorMessage(response, 'Registration failed'));
+    return response.json();
+  },
+
+  config: async (): Promise<{ password: boolean; google: boolean }> => {
+    try {
+      const response = await fetch(`${API_URL}/auth/config`);
+      if (!response.ok) return { password: true, google: false };
+      return response.json();
+    } catch {
+      return { password: true, google: false };
+    }
   },
 
   logout: async () => {

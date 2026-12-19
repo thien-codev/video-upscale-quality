@@ -1,35 +1,67 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Header, Button, Input } from '../components';
 import { theme } from '../theme';
-import { authAPI } from '../services/api';
+import { authAPI, GOOGLE_LOGIN_URL } from '../services/api';
 
 interface SignInProps {
   onNavigate: (page: string) => void;
   onLogin: () => void;
+  initialError?: string | null;
 }
 
-export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin }) => {
-  const [email, setEmail] = useState('test@example.com');
-  const [password, setPassword] = useState('TestPassword123');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+type Mode = 'signin' | 'register';
 
-  const handleSignIn = async () => {
+const GoogleIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+  </svg>
+);
+
+export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialError }) => {
+  const [mode, setMode] = useState<Mode>('signin');
+  const [identifier, setIdentifier] = useState('');
+  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(initialError || '');
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+
+  useEffect(() => {
+    authAPI.config().then((cfg) => setGoogleEnabled(cfg.google));
+  }, []);
+
+  const switchMode = (next: Mode) => {
+    setMode(next);
+    setError('');
+  };
+
+  const handleSubmit = async () => {
     setLoading(true);
     setError('');
     try {
-      const response = await authAPI.login(email, password);
+      const response = mode === 'signin'
+        ? await authAPI.login(identifier.trim(), password)
+        : await authAPI.register(username.trim(), email.trim(), password);
       localStorage.setItem('token', response.access_token);
       onLogin();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed');
+      setError(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
       setLoading(false);
     }
   };
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') handleSignIn();
+    if (e.key === 'Enter') handleSubmit();
+  };
+
+  const isSignIn = mode === 'signin';
+  const linkStyle: React.CSSProperties = {
+    background: 'none', border: 'none', padding: 0, color: '#416180', cursor: 'pointer', fontSize: '13px', textDecoration: 'underline',
   };
 
   return (
@@ -59,52 +91,100 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin }) => {
         </div>
 
         <h2 className="signin-heading" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '44px', margin: `0 0 ${theme.spacing.md}` }}>
-          Sign in
+          {isSignIn ? 'Sign in' : 'Create account'}
         </h2>
 
         <p className="signin-desc" style={{ margin: `0 0 ${theme.spacing.xxxl}`, color: theme.colors.textLight }}>
-          Sign in to keep your results and see your processing history.
+          {isSignIn
+            ? 'Sign in to keep your results and see your processing history.'
+            : 'New accounts get 30 free credits to start upscaling.'}
         </p>
 
         {error && (
-          <div style={{ background: '#ffe8e8', border: '1px solid #ff6b6b', color: '#c92a2a', padding: theme.spacing.md, borderRadius: theme.borderRadius, marginBottom: theme.spacing.lg, fontSize: '14px' }}>
+          <div role="alert" style={{ background: '#ffe8e8', border: '1px solid #ff6b6b', color: '#c92a2a', padding: theme.spacing.md, borderRadius: theme.borderRadius, marginBottom: theme.spacing.lg, fontSize: '14px' }}>
             {error}
           </div>
         )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.lg }}>
-          <Input
-            label="Email"
-            type="email"
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            onKeyPress={handleKeyPress}
-          />
+          {googleEnabled && (
+            <>
+              <a
+                href={GOOGLE_LOGIN_URL}
+                data-testid="google-signin"
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px',
+                  padding: '12px', border: `1px solid ${theme.colors.border}`, borderRadius: theme.borderRadius,
+                  color: theme.colors.text, textDecoration: 'none', fontWeight: 600, fontSize: '15px', background: 'white',
+                }}
+              >
+                <GoogleIcon />
+                Continue with Google
+              </a>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', color: theme.colors.textMuted, fontSize: '12px' }}>
+                <span style={{ flex: 1, height: 1, background: theme.colors.border }} />
+                or
+                <span style={{ flex: 1, height: 1, background: theme.colors.border }} />
+              </div>
+            </>
+          )}
+
+          {isSignIn ? (
+            <Input
+              label="Username or email"
+              name="identifier"
+              autoComplete="username"
+              placeholder="yourname or you@example.com"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              onKeyPress={handleKeyPress}
+            />
+          ) : (
+            <>
+              <Input
+                label="Username"
+                name="username"
+                autoComplete="username"
+                placeholder="yourname"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                onKeyPress={handleKeyPress}
+              />
+              <Input
+                label="Email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                onKeyPress={handleKeyPress}
+              />
+            </>
+          )}
 
           <Input
             label="Password"
+            name="password"
             type="password"
-            placeholder="Password"
+            autoComplete={isSignIn ? 'current-password' : 'new-password'}
+            placeholder={isSignIn ? 'Password' : '8+ characters, 1 uppercase, 1 digit'}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             onKeyPress={handleKeyPress}
           />
 
-          <Button size="lg" onClick={handleSignIn} disabled={loading} style={{ opacity: loading ? 0.6 : 1 }}>
-            {loading ? 'Signing in...' : 'Sign in'}
+          <Button size="lg" onClick={handleSubmit} disabled={loading} style={{ opacity: loading ? 0.6 : 1 }}>
+            {loading ? (isSignIn ? 'Signing in...' : 'Creating account...') : (isSignIn ? 'Sign in' : 'Create account')}
           </Button>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', color: theme.colors.textMuted }}>
-            <span>New here? Create an account</span>
-            <span>Forgot password?</span>
+          <div style={{ fontSize: '13px', color: theme.colors.textMuted }}>
+            {isSignIn ? (
+              <>New here? <button type="button" style={linkStyle} onClick={() => switchMode('register')}>Create an account</button></>
+            ) : (
+              <>Already have an account? <button type="button" style={linkStyle} onClick={() => switchMode('signin')}>Sign in</button></>
+            )}
           </div>
-        </div>
-
-        <div className="signin-demo" style={{ marginTop: theme.spacing.xxxl, padding: theme.spacing.lg, background: '#f0f7ff', borderRadius: theme.borderRadius, fontSize: '12px', color: theme.colors.textMuted }}>
-          <strong style={{ color: theme.colors.text, fontWeight: 600 }}>Demo credentials:</strong>
-          <div>Email: test@example.com</div>
-          <div>Password: TestPassword123</div>
         </div>
       </main>
     </div>

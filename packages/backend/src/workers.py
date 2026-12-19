@@ -195,6 +195,7 @@ def process_image_upscale(self, job_id: str):
             if job.user_id and job.credits_reserved > 0:
                 wallet = db.query(CreditWallet).filter(CreditWallet.user_id == job.user_id).first()
                 if wallet:
+                    balance_before = wallet.total_credits
                     wallet.subscription_credits += job.credits_reserved
 
                     transaction = CreditTransaction(
@@ -202,6 +203,8 @@ def process_image_upscale(self, job_id: str):
                         job_id=job.id,
                         transaction_type="refund",
                         credit_amount=job.credits_reserved,
+                        balance_before=balance_before,
+                        balance_after=wallet.total_credits,
                         description=f"Refunded {job.credits_reserved} credits due to job failure",
                     )
                     db.add(transaction)
@@ -438,6 +441,7 @@ def process_video_upscale(self, job_id: str):
             if job.user_id and job.credits_reserved > 0:
                 wallet = db.query(CreditWallet).filter(CreditWallet.user_id == job.user_id).first()
                 if wallet:
+                    balance_before = wallet.total_credits
                     wallet.subscription_credits += job.credits_reserved
 
                     transaction = CreditTransaction(
@@ -445,6 +449,8 @@ def process_video_upscale(self, job_id: str):
                         job_id=job.id,
                         transaction_type="refund",
                         credit_amount=job.credits_reserved,
+                        balance_before=balance_before,
+                        balance_after=wallet.total_credits,
                         description=f"Refunded {job.credits_reserved} credits due to job failure",
                     )
                     db.add(transaction)
