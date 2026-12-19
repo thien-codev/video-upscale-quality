@@ -17,9 +17,17 @@ interface UploadedFileData {
   mediaType: string;
 }
 
+interface User {
+  id: string;
+  email: string;
+  username: string;
+  profile_picture_url?: string | null;
+}
+
 interface AppState {
   currentPage: string;
   isAuthenticated: boolean;
+  user: User | null;
   currentJob: Job | null;
   uploadedFiles: UploadedFileData[];
   selectedFileIndex: number;
@@ -33,10 +41,32 @@ interface AppState {
   };
 }
 
+// Google sign-in returns to the frontend with the result in the URL fragment:
+// #access_token=...&expires_in=... on success, #auth_error=... on failure.
+// Read it once at load, store the token, and remove it from the address bar.
+const consumeOAuthFragment = (): { error: string | null; signedIn: boolean } => {
+  const hash = window.location.hash.replace(/^#/, '');
+  if (!hash) return { error: null, signedIn: false };
+  const params = new URLSearchParams(hash);
+  const token = params.get('access_token');
+  const error = params.get('auth_error');
+  if (!token && !error) return { error: null, signedIn: false };
+  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  if (token) {
+    localStorage.setItem('token', token);
+    return { error: null, signedIn: true };
+  }
+  return { error, signedIn: false };
+};
+
+const oauthResult = consumeOAuthFragment();
+
 function App() {
+  const [authError] = useState<string | null>(oauthResult.error);
   const [state, setState] = useState<AppState>({
-    currentPage: 'home',
+    currentPage: oauthResult.error ? 'signin' : 'home',
     isAuthenticated: !!localStorage.getItem('token'),
+    user: null,
     currentJob: null,
     uploadedFiles: [],
     selectedFileIndex: -1,
@@ -55,11 +85,24 @@ function App() {
       setState((prev) => ({
         ...prev,
         isAuthenticated: false,
+        user: null,
         currentPage: 'signin',
         currentJob: null,
       }));
     });
   }, []);
+
+  useEffect(() => {
+    if (state.isAuthenticated && !state.user) {
+      jobsAPI.getCurrentUser()
+        .then((user) => {
+          setState((prev) => ({ ...prev, user }));
+        })
+        .catch((error) => {
+          console.error('Failed to fetch user profile:', error);
+        });
+    }
+  }, [state.isAuthenticated]);
 
   const navigate = (page: string) => {
     setState((prev) => ({ ...prev, currentPage: page }));
@@ -146,7 +189,7 @@ function App() {
 
   const handleLogout = () => {
     localStorage.removeItem('token');
-    setState((prev) => ({ ...prev, isAuthenticated: false, currentPage: 'signin', currentJob: null }));
+    setState((prev) => ({ ...prev, isAuthenticated: false, user: null, currentPage: 'signin', currentJob: null }));
   };
 
   const handleUpdateSettings = (settings: Partial<AppState['jobSettings']>) => {
@@ -159,7 +202,7 @@ function App() {
   const renderPage = () => {
     switch (state.currentPage) {
       case 'home':
-        return <Home onNavigate={navigate} onUpload={handleUpload} isAuthenticated={state.isAuthenticated} />;
+        return <Home onNavigate={navigate} onUpload={handleUpload} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} />;
       case 'uploading':
         return (
           <Uploading
@@ -168,6 +211,7 @@ function App() {
             isAuthenticated={state.isAuthenticated}
             onNavigate={navigate}
             onSignIn={() => navigate('signin')}
+            user={state.user}
           />
         );
       case 'uploaded':
@@ -193,6 +237,7 @@ function App() {
             onEnhance={handleStartProcessing}
             isAuthenticated={state.isAuthenticated}
             onLogout={handleLogout}
+            user={state.user}
           />
         );
       case 'processing':
@@ -203,20 +248,21 @@ function App() {
             onJobUpdate={(updatedJob) => {
               setState((prev) => ({ ...prev, currentJob: updatedJob }));
             }}
+            user={state.user}
           />
         );
       case 'results':
-        return <Results onNavigate={navigate} currentJob={state.currentJob} originalImageUrl={state.originalImageUrl} onLogout={handleLogout} />;
+        return <Results onNavigate={navigate} currentJob={state.currentJob} originalImageUrl={state.originalImageUrl} onLogout={handleLogout} user={state.user} />;
       case 'signin':
-        return <SignIn onNavigate={navigate} onLogin={handleLogin} />;
+        return <SignIn onNavigate={navigate} onLogin={handleLogin} initialError={authError} />;
       case 'pricing':
-        return <Pricing onNavigate={navigate} isAuthenticated={state.isAuthenticated} />;
+        return <Pricing onNavigate={navigate} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} />;
       case 'examples':
-        return <Examples onNavigate={navigate} isAuthenticated={state.isAuthenticated} />;
+        return <Examples onNavigate={navigate} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} />;
       case 'settings':
-        return <Settings onNavigate={navigate} isAuthenticated={state.isAuthenticated} onLogout={handleLogout} />;
+        return <Settings onNavigate={navigate} isAuthenticated={state.isAuthenticated} onLogout={handleLogout} user={state.user} />;
       default:
-        return <Home onNavigate={navigate} onUpload={handleUpload} isAuthenticated={state.isAuthenticated} />;
+        return <Home onNavigate={navigate} onUpload={handleUpload} isAuthenticated={state.isAuthenticated} user={state.user} />;
     }
   };
 

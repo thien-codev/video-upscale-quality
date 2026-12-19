@@ -55,6 +55,8 @@ def create_app() -> FastAPI:
 
     app.include_router(auth.router, prefix="/api/v1", tags=["auth"])
     app.include_router(jobs.router, prefix="/api/v1", tags=["jobs"])
+    # Google OAuth redirect target: /auth/google/callback (outside /api/v1)
+    app.include_router(auth.google_router)
 
     # Serve static frontend files
     frontend_path = Path(__file__).parent.parent.parent / "frontend"

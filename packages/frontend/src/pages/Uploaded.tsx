@@ -27,6 +27,7 @@ interface UploadedProps {
   onEnhance: () => void;
   isAuthenticated?: boolean;
   onLogout?: () => void;
+  user?: { username: string; email: string } | null;
 }
 
 export const Uploaded: React.FC<UploadedProps> = ({
@@ -40,6 +41,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
   onEnhance,
   isAuthenticated = false,
   onLogout,
+  user,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [creditsBalance, setCreditsBalance] = useState<number>(0);
@@ -97,7 +99,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
   if (!uploadedFiles || uploadedFiles.length === 0) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
-        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} onLogout={onLogout} onNavigate={onNavigate} />
+        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xxxl }}>
           <p>No file uploaded</p>
         </div>
@@ -109,7 +111,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
   if (!selectedFile) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
-        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} onLogout={onLogout} onNavigate={onNavigate} />
+        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xxxl }}>
           <p>No file selected</p>
         </div>
@@ -175,7 +177,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
           }
         }
       `}</style>
-      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} onLogout={onLogout} onNavigate={onNavigate} />
+      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
 
       <div className="uploaded-layout" style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 260px) minmax(0, 1fr) minmax(240px, 320px)', flex: 1, minHeight: 0, gap: 0 }}>
         {/* Left Sidebar - Files */}

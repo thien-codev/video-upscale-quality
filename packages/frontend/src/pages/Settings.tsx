@@ -8,12 +8,14 @@ interface SettingsProps {
   onNavigate: (page: string) => void;
   isAuthenticated?: boolean;
   onLogout?: () => void;
+  user?: { username: string; email: string } | null;
 }
 
 export const Settings: React.FC<SettingsProps> = ({
   onNavigate,
   isAuthenticated = false,
   onLogout,
+  user,
 }) => {
   const [upscaleMode, setUpscaleMode] = useState<'cpu' | 'gpu'>('cpu');
   const [isLoading, setIsLoading] = useState(false);
@@ -83,6 +85,7 @@ export const Settings: React.FC<SettingsProps> = ({
         currentPage="Settings"
         onSignIn={() => onNavigate('signin')}
         isAuthenticated={isAuthenticated}
+        user={user}
         onLogout={onLogout}
         onNavigate={onNavigate}
       />

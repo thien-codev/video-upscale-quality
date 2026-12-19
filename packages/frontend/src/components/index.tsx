@@ -67,11 +67,12 @@ interface HeaderProps {
   currentPage?: string;
   onSignIn?: () => void;
   isAuthenticated?: boolean;
+  user?: { username: string; email: string; profile_picture_url?: string | null } | null;
   onLogout?: () => void;
   onNavigate?: (page: string) => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSignIn, isAuthenticated = false, onLogout, onNavigate }) => {
+export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSignIn, isAuthenticated = false, user, onLogout, onNavigate }) => {
   return (
     <header
       style={{
@@ -169,11 +170,48 @@ export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSign
         ))}
       </nav>
 
-      <div className="header-auth">
+      <div className="header-auth" style={{ display: 'flex', alignItems: 'center', gap: theme.spacing.md }}>
         {isAuthenticated ? (
-          <Button variant="secondary" size="sm" onClick={onLogout}>
-            Sign out
-          </Button>
+          <>
+            {user && (
+              user.profile_picture_url ? (
+                <img
+                  src={user.profile_picture_url}
+                  alt={user.username || user.email}
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '50%',
+                    flexShrink: 0,
+                    objectFit: 'cover',
+                    title: user.email,
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '50%',
+                    background: theme.colors.primary,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: 'white',
+                    fontWeight: 600,
+                    fontSize: '14px',
+                    flexShrink: 0,
+                    title: user.email,
+                  }}
+                >
+                  {user.username ? user.username[0].toUpperCase() : user.email[0].toUpperCase()}
+                </div>
+              )
+            )}
+            <Button variant="secondary" size="sm" onClick={onLogout}>
+              Sign out
+            </Button>
+          </>
         ) : (
           <Button variant="secondary" size="sm" onClick={onSignIn}>
             Sign in
