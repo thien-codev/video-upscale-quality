@@ -28,11 +28,19 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(initialError || '');
-  const [googleEnabled, setGoogleEnabled] = useState(false);
+  // null while we ask the backend; false when GOOGLE_CLIENT_ID/SECRET aren't set
+  const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
 
   useEffect(() => {
     authAPI.config().then((cfg) => setGoogleEnabled(cfg.google));
   }, []);
+
+  const handleGoogleClick = (e: React.MouseEvent) => {
+    if (googleEnabled === false) {
+      e.preventDefault();
+      setError('Google sign-in is not set up on the server yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to packages/backend/.env and restart the backend.');
+    }
+  };
 
   const switchMode = (next: Mode) => {
     setMode(next);
@@ -107,11 +115,12 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
         )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.lg }}>
-          {googleEnabled && (
-            <>
+          <>
               <a
                 href={GOOGLE_LOGIN_URL}
                 data-testid="google-signin"
+                onClick={handleGoogleClick}
+                title={googleEnabled === false ? 'Google sign-in is not configured on the server' : undefined}
                 style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px',
                   padding: '12px', border: `1px solid ${theme.colors.border}`, borderRadius: theme.borderRadius,
@@ -119,15 +128,14 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
                 }}
               >
                 <GoogleIcon />
-                Continue with Google
+                {isSignIn ? 'Sign in with Google' : 'Sign up with Google'}
               </a>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px', color: theme.colors.textMuted, fontSize: '12px' }}>
                 <span style={{ flex: 1, height: 1, background: theme.colors.border }} />
                 or
                 <span style={{ flex: 1, height: 1, background: theme.colors.border }} />
               </div>
-            </>
-          )}
+          </>
 
           {isSignIn ? (
             <Input
