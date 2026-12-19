@@ -232,12 +232,16 @@ def get_or_create_google_user(db: Session, claims: dict) -> User:
     sub = str(claims["sub"])
     email = str(claims["email"]).lower()
     email_verified = claims.get("email_verified") in (True, "true")
+    # Get profile picture from claims if available
+    picture_url = claims.get("picture")
 
     user = db.query(User).filter(User.google_sub == sub).first()
     if user:
         if email_verified and user.email != email and not db.query(User).filter(User.email == email).first():
             user.email = email
-            db.commit()
+        if picture_url:
+            user.profile_picture_url = picture_url
+        db.commit()
         return user
 
     existing = db.query(User).filter(func.lower(User.email) == email).first()
@@ -245,6 +249,8 @@ def get_or_create_google_user(db: Session, claims: dict) -> User:
         if not email_verified:
             raise PermissionError("email not verified by Google")
         existing.google_sub = sub
+        if picture_url:
+            existing.profile_picture_url = picture_url
         db.commit()
         return existing
 
@@ -254,6 +260,7 @@ def get_or_create_google_user(db: Session, claims: dict) -> User:
         password_hash=None,
         google_sub=sub,
         auth_provider="google",
+        profile_picture_url=picture_url,
     )
     db.add(user)
     db.flush()

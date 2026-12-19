@@ -6,9 +6,11 @@ interface HomeProps {
   onNavigate: (page: string) => void;
   onUpload: (file: File) => void;
   isAuthenticated?: boolean;
+  user?: { username: string; email: string } | null;
+  onLogout?: () => void;
 }
 
-export const Home: React.FC<HomeProps> = ({ onNavigate, onUpload, isAuthenticated = false }) => {
+export const Home: React.FC<HomeProps> = ({ onNavigate, onUpload, isAuthenticated = false, user, onLogout }) => {
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -58,7 +60,7 @@ export const Home: React.FC<HomeProps> = ({ onNavigate, onUpload, isAuthenticate
           .home-upload-buttons div { padding: 10px 16px !important; font-size: 14px !important; }
         }
       `}</style>
-      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} onNavigate={onNavigate} />
+      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: `${theme.spacing.xxxl} ${theme.spacing.xxxl}` }} className="home-container">
         <div style={{ maxWidth: '1120px', width: '100%', boxSizing: 'border-box' }}>

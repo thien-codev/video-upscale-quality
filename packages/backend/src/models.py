@@ -23,6 +23,7 @@ class User(Base):
     # Google OpenID Connect subject ID ("sub" claim); NULL for password-only accounts
     google_sub = Column(String(255), unique=True, nullable=True, index=True)
     auth_provider = Column(String(50), default="password", nullable=False)  # 'password' or 'google'
+    profile_picture_url = Column(String(1024), nullable=True)  # Profile picture from Google or other providers
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

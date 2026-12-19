@@ -5,9 +5,11 @@ import { theme } from '../theme';
 interface PricingProps {
   onNavigate: (page: string) => void;
   isAuthenticated?: boolean;
+  user?: { username: string; email: string } | null;
+  onLogout?: () => void;
 }
 
-export const Pricing: React.FC<PricingProps> = ({ onNavigate, isAuthenticated = false }) => {
+export const Pricing: React.FC<PricingProps> = ({ onNavigate, isAuthenticated = false, user, onLogout }) => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
       <style>{`
@@ -29,7 +31,7 @@ export const Pricing: React.FC<PricingProps> = ({ onNavigate, isAuthenticated = 
           .pricing-card-name { font-size: 18px !important; }
         }
       `}</style>
-      <Header currentPage="Pricing" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} onNavigate={onNavigate} />
+      <Header currentPage="Pricing" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
 
       <main className="pricing-main" style={{ maxWidth: '1120px', width: '100%', margin: '0 auto', padding: `56px ${theme.spacing.xxxl}`, boxSizing: 'border-box' }}>
         <div className="pricing-label" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '14px', letterSpacing: '.08em', textTransform: 'uppercase', color: '#416180', marginBottom: theme.spacing.md }}>

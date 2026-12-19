@@ -140,6 +140,15 @@ export const authAPI = {
     }
   },
 
+  getCurrentUser: async (): Promise<{ id: string; email: string; username: string }> => {
+    const response = await fetch(`${API_URL}/auth/me`, {
+      headers: getHeaders(),
+    });
+    await handleResponse(response);
+    if (!response.ok) throw new Error('Failed to fetch user profile');
+    return response.json();
+  },
+
   logout: async () => {
     await fetch(`${API_URL}/auth/logout`, {
       method: 'POST',
@@ -268,6 +277,15 @@ export const jobsAPI = {
     });
     await handleResponse(response);
     if (!response.ok) throw new Error('Failed to fetch transactions');
+    return response.json();
+  },
+
+  getCurrentUser: async (): Promise<{ id: string; email: string; username: string }> => {
+    const response = await fetch(`${API_URL}/auth/me`, {
+      headers: getHeaders(),
+    });
+    await handleResponse(response);
+    if (!response.ok) throw new Error('Failed to fetch user profile');
     return response.json();
   },
 };

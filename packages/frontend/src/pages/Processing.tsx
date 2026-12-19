@@ -7,9 +7,10 @@ interface ProcessingProps {
   onNavigate: (page: string) => void;
   currentJob: Job | null;
   onJobUpdate?: (job: Job) => void;
+  user?: { username: string; email: string } | null;
 }
 
-export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, onJobUpdate }) => {
+export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, onJobUpdate, user }) => {
   const [progress, setProgress] = useState(currentJob?.progress_percentage || 0);
   const [elapsed, setElapsed] = useState(0);
   const [job, setJob] = useState(currentJob);
@@ -59,7 +60,7 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
   if (!currentJob) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
-        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} onNavigate={onNavigate} />
+        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} user={user} onNavigate={onNavigate} />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xxxl, textAlign: 'center' }}>
           <p style={{ fontSize: '18px', marginBottom: theme.spacing.lg }}>No job in progress.</p>
           <Button onClick={() => onNavigate('home')}>Go back home</Button>
@@ -88,7 +89,7 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
           .processing-step { padding: 10px 0 !important; }
         }
       `}</style>
-      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} onNavigate={onNavigate} />
+      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} user={user} onNavigate={onNavigate} />
 
       <main className="processing-main" style={{ maxWidth: '760px', width: '100%', margin: '0 auto', padding: `64px ${theme.spacing.xxxl}`, boxSizing: 'border-box' }}>
         <div className="processing-label" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '14px', letterSpacing: '.08em', textTransform: 'uppercase', color: '#416180' }}>

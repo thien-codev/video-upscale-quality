@@ -20,14 +20,37 @@ const GoogleIcon = () => (
   </svg>
 );
 
+const makeErrorUserFriendly = (error: string): string => {
+  // Convert technical error messages to user-friendly ones
+  const messages: Record<string, string> = {
+    'String should have at least 1 character': 'Please fill in all required fields',
+    'String should have at least 3 characters': 'Username must be at least 3 characters',
+    'String should have at least 8 characters': 'Password must be at least 8 characters',
+    'ensure this value has at least 8 characters': 'Password must be at least 8 characters',
+    'value_error.string.regex': 'Password must contain at least 1 uppercase letter and 1 digit',
+    'User with this email already exists': 'This email is already registered',
+    'Username already taken': 'This username is already taken',
+    'Invalid username or password': 'Invalid username or password',
+    'Your Google email is not verified': 'Please verify your Google email',
+    'User account is disabled': 'Your account has been disabled',
+  };
+
+  for (const [techMsg, friendlyMsg] of Object.entries(messages)) {
+    if (error.toLowerCase().includes(techMsg.toLowerCase())) {
+      return friendlyMsg;
+    }
+  }
+
+  return error;
+};
+
 export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialError }) => {
   const [mode, setMode] = useState<Mode>('signin');
   const [identifier, setIdentifier] = useState('');
-  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(initialError || '');
+  const [error, setError] = useState(initialError ? makeErrorUserFriendly(initialError) : '');
   // null while we ask the backend; false when GOOGLE_CLIENT_ID/SECRET aren't set
   const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
 
@@ -51,13 +74,24 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
     setLoading(true);
     setError('');
     try {
-      const response = mode === 'signin'
-        ? await authAPI.login(identifier.trim(), password)
-        : await authAPI.register(username.trim(), email.trim(), password);
-      localStorage.setItem('token', response.access_token);
-      onLogin();
+      if (mode === 'signin') {
+        const response = await authAPI.login(identifier.trim(), password);
+        localStorage.setItem('token', response.access_token);
+        onLogin();
+      } else {
+        // Auto-generate username from email, ensure at least 3 characters
+        let generatedUsername = email.trim().split('@')[0];
+        if (generatedUsername.length < 3) {
+          // Pad with numbers if too short (e.g., "a" -> "a01")
+          generatedUsername = generatedUsername + '01'.substring(0, 3 - generatedUsername.length);
+        }
+        const response = await authAPI.register(generatedUsername, email.trim(), password);
+        localStorage.setItem('token', response.access_token);
+        onLogin();
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong');
+      const errorMsg = err instanceof Error ? err.message : 'Something went wrong';
+      setError(makeErrorUserFriendly(errorMsg));
     } finally {
       setLoading(false);
     }
@@ -123,8 +157,9 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
                 title={googleEnabled === false ? 'Google sign-in is not configured on the server' : undefined}
                 style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px',
-                  padding: '12px', border: `1px solid ${theme.colors.border}`, borderRadius: theme.borderRadius,
-                  color: theme.colors.text, textDecoration: 'none', fontWeight: 600, fontSize: '15px', background: 'white',
+                  padding: '11px 20px', border: `1px solid ${theme.colors.border}`, borderRadius: theme.borderRadius,
+                  color: theme.colors.text, textDecoration: 'none', fontWeight: 600, fontSize: '16px', background: 'white',
+                  cursor: 'pointer', transition: 'all 0.2s',
                 }}
               >
                 <GoogleIcon />
@@ -148,27 +183,16 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
               onKeyPress={handleKeyPress}
             />
           ) : (
-            <>
-              <Input
-                label="Username"
-                name="username"
-                autoComplete="username"
-                placeholder="yourname"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                onKeyPress={handleKeyPress}
-              />
-              <Input
-                label="Email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                placeholder="you@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                onKeyPress={handleKeyPress}
-              />
-            </>
+            <Input
+              label="Email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              onKeyPress={handleKeyPress}
+            />
           )}
 
           <Input
@@ -182,9 +206,26 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
             onKeyPress={handleKeyPress}
           />
 
-          <Button size="lg" onClick={handleSubmit} disabled={loading} style={{ opacity: loading ? 0.6 : 1 }}>
+          <button
+            onClick={handleSubmit}
+            disabled={loading}
+            style={{
+              width: '100%',
+              padding: '12px 26px',
+              fontSize: '18px',
+              fontFamily: theme.fonts.barlowCondensed,
+              fontWeight: 600,
+              borderRadius: theme.borderRadius,
+              cursor: loading ? 'not-allowed' : 'pointer',
+              border: 'none',
+              transition: 'all 0.2s',
+              background: theme.colors.primary,
+              color: 'white',
+              opacity: loading ? 0.6 : 1,
+            }}
+          >
             {loading ? (isSignIn ? 'Signing in...' : 'Creating account...') : (isSignIn ? 'Sign in' : 'Create account')}
-          </Button>
+          </button>
 
           <div style={{ fontSize: '13px', color: theme.colors.textMuted }}>
             {isSignIn ? (
