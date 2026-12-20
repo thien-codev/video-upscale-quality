@@ -9,6 +9,7 @@ import { Pricing } from './pages/Pricing';
 import { Examples } from './pages/Examples';
 import { Settings } from './pages/Settings';
 import { Admin } from './pages/Admin';
+import { History } from './pages/History';
 import { theme, globalStyles } from './theme';
 import { jobsAPI, Job, setTokenExpiredHandler } from './services/api';
 
@@ -272,6 +273,16 @@ function App() {
         return <Pricing onNavigate={navigate} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} billingResult={billingResult} />;
       case 'examples':
         return <Examples onNavigate={navigate} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} />;
+      case 'history':
+        return (
+          <History
+            onNavigate={navigate}
+            isAuthenticated={state.isAuthenticated}
+            user={state.user}
+            onLogout={handleLogout}
+            onOpenJob={(job) => setState((prev) => ({ ...prev, currentJob: job, originalImageUrl: null, currentPage: 'results' }))}
+          />
+        );
       case 'admin':
         return <Admin onNavigate={navigate} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} />;
       case 'settings':

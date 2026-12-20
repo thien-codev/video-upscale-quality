@@ -20,6 +20,8 @@ export interface Job {
   started_at?: string;
   completed_at?: string;
   error_message?: string;
+  estimated_remaining_seconds?: number | null;
+  credits_reserved?: number;
   config?: {
     output_format?: string;
     [key: string]: any;
@@ -204,11 +206,21 @@ export const jobsAPI = {
   },
 
   listJobs: async (): Promise<Job[]> => {
-    const response = await fetch(`${API_URL}/jobs/`, {
+    const response = await fetch(`${API_URL}/jobs`, {
       headers: getHeaders(),
     });
-    if (!response.ok) throw new Error('Failed to list jobs');
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Failed to list jobs'));
     return response.json();
+  },
+
+  cancelJob: async (jobId: string) => {
+    const response = await fetch(`${API_URL}/jobs/${jobId}/cancel`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Failed to cancel job'));
   },
 
   deleteJob: async (jobId: string) => {
