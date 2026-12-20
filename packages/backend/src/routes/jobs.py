@@ -18,6 +18,7 @@ from ..security import get_current_user, get_optional_user, safe_equal
 from ..models import ProcessingJob, CreditWallet, CreditTransaction
 from ..schemas import BatchJobsResponse, ProcessingJobResponse, JobCreatedResponse, JobPage, TransactionPage
 from ..api_models import (CreditEstimateResponse, DeleteJobsResponse, SupportedScalesResponse, WalletResponse)
+from ..media import media_type_for
 from ..pagination import paginate, DEFAULT_LIMIT, MAX_LIMIT
 from ..ratelimit import enforce_job_creation
 from ..config import get_settings
@@ -621,12 +622,12 @@ async def download_result(
 
     local_path = storage.local_path(key)
     if local_path is not None:
-        return FileResponse(path=local_path, media_type="application/octet-stream", filename=filename, headers=headers)
+        return FileResponse(path=local_path, media_type=media_type_for(filename), filename=filename, headers=headers)
 
     # Remote object storage: stream through the API so the browser never needs
     # direct access to the bucket
     headers["Content-Length"] = str(storage.size(key))
-    return StreamingResponse(storage.iter_bytes(key), media_type="application/octet-stream", headers=headers)
+    return StreamingResponse(storage.iter_bytes(key), media_type=media_type_for(filename), headers=headers)
 
 
 @router.get("/credits/wallet", response_model=WalletResponse)

@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     apns_use_sandbox: bool = True
 
     # Signed result URLs (issue #21): HMAC secret (falls back to JWT_SECRET) and lifetime
+    public_base_url: Optional[str] = None  # e.g. https://api.example.com, used in signed URLs behind a proxy
     signed_url_secret: Optional[str] = None
     signed_url_ttl_seconds: int = 300
 
