@@ -46,8 +46,8 @@ def test_batch_returns_one_job_per_file(app_client, auth_headers, queued, db_ses
 def test_free_plan_is_limited_to_one_file_by_the_server(app_client, auth_headers, queued, db_session):
     r = app_client.post(BATCH, headers=auth_headers, files=files(2), data={"scale": "2"})
     assert r.status_code == 403
-    assert r.json()["detail"]["code"] == "plan_batch_limit"
-    assert r.json()["detail"]["limit"] == 1
+    assert r.json()["error"]["code"] == "plan_batch_limit"
+    assert r.json()["error"]["details"]["limit"] == 1
     assert db_session.query(ProcessingJob).count() == 0 and queued == []
 
     r = app_client.post(BATCH, headers=auth_headers, files=files(1), data={"scale": "2"})
@@ -62,7 +62,7 @@ def test_anonymous_batch_of_more_than_one_needs_login(app_client, queued):
 def test_pro_batch_above_limit_is_rejected(app_client, auth_headers, queued, db_session):
     make_pro(db_session)
     r = app_client.post(BATCH, headers=auth_headers, files=files(11), data={"scale": "2"})
-    assert r.status_code == 403 and r.json()["detail"]["limit"] == 10
+    assert r.status_code == 403 and r.json()["error"]["details"]["limit"] == 10
 
 
 def test_batch_is_all_or_nothing_when_credits_run_out(app_client, auth_headers, queued, db_session):

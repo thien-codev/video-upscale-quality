@@ -41,7 +41,7 @@ export const History: React.FC<HistoryProps> = ({ onNavigate, onOpenJob, isAuthe
 
   const load = useCallback(async () => {
     try {
-      const list = await jobsAPI.listJobs();
+      const list = (await jobsAPI.listJobs()).items;
       setJobs(list);
       setError('');
     } catch (e) {
@@ -71,7 +71,7 @@ export const History: React.FC<HistoryProps> = ({ onNavigate, onOpenJob, isAuthe
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = (job.output_file_path || job.input_filename).split('/').pop() || 'result';
+      a.download = job.output_filename || job.input_filename || 'result';
       document.body.appendChild(a);
       a.click();
       a.remove();

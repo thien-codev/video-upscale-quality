@@ -1,6 +1,9 @@
 """Processing job routes."""
 
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Request, Form
+import hashlib
+import secrets
+
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Request, Form, Header, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from uuid import UUID, uuid4
 from datetime import datetime, timedelta
@@ -10,15 +13,21 @@ from urllib.parse import quote
 import logging
 
 from ..db import get_db
-from ..security import get_current_user
+from ..errors import ApiError
+from ..security import get_current_user, get_optional_user, safe_equal
 from ..models import ProcessingJob, CreditWallet, CreditTransaction
-from ..schemas import ProcessingJobResponse
+from ..schemas import BatchJobsResponse, ProcessingJobResponse, JobCreatedResponse, JobPage, TransactionPage
+from ..api_models import (CreditEstimateResponse, DeleteJobsResponse, SupportedScalesResponse, WalletResponse)
+from ..media import media_type_for
+from ..pagination import paginate, DEFAULT_LIMIT, MAX_LIMIT
+from ..ratelimit import enforce_job_creation
 from ..config import get_settings
 from ..utils import get_supported_scales as get_scales_for_type, get_target_resolution, get_resolution_suffix
 from ..credits import FACE_ENHANCE_AVAILABLE, calculate_job_credits, format_credits_breakdown
 from ..storage import get_storage, input_key, job_prefix
 from ..plans import get_user_plan
 from ..ledger import refund_job
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from ..workers import process_image_upscale, process_video_upscale
 
@@ -36,7 +45,7 @@ def delete_job_files(job: ProcessingJob) -> None:
     storage.delete_prefix(job_prefix(job.id))
 
 
-@router.get("/supported-scales")
+@router.get("/supported-scales", response_model=SupportedScalesResponse)
 async def get_supported_scales(file_type: str):
     """Get supported upscaling scales for a file type.
 
@@ -84,30 +93,45 @@ def _limit_error(status_code: int, code: str, message: str, **extra) -> HTTPExce
     return HTTPException(status_code=status_code, detail={"code": code, "message": message, **extra})
 
 
-def _optional_user_id(request: Request) -> Optional[UUID]:
-    """User id from a valid Bearer token, or None (anonymous free tier)."""
-    auth_header = request.headers.get("authorization")
-    if not auth_header:
-        return None
-    try:
-        from ..security import verify_token
-        scheme, credentials_str = auth_header.split(" ", 1)
-        if scheme.lower() == "bearer":
-            return verify_token(credentials_str)["user_id"]
-    except Exception as e:
-        logger.warning(f"Auth failed: {e}")
-    return None
+def new_job_token() -> tuple[str, str]:
+    """A guest access token (256 random bits) and the hash that is stored for it."""
+    token = secrets.token_urlsafe(32)
+    return token, hash_job_token(token)
+
+
+def hash_job_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def get_job_token(x_job_token: Optional[str] = Header(None, alias="X-Job-Token")) -> Optional[str]:
+    return x_job_token
+
+
+def load_job_for(db: Session, job_id: UUID, user_id: Optional[UUID], token: Optional[str]) -> ProcessingJob:
+    """The job if the caller may see it, otherwise 404 (never 403, so ids can't be probed).
+
+    Account jobs: the owner only. Guest jobs (no owner): the holder of the job's access token."""
+    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.user_id is not None:
+        allowed = user_id is not None and job.user_id == user_id
+    else:
+        allowed = bool(token) and bool(job.access_token_hash) and safe_equal(hash_job_token(token), job.access_token_hash)
+    if not allowed:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
 
 
 def _file_type(filename: Optional[str]) -> tuple[str, str]:
     if not filename:
-        raise HTTPException(status_code=400, detail="Filename required")
+        raise ApiError(400, "filename_required", "Filename required")
     ext = Path(filename).suffix.lower().strip('.')
     if ext in settings.allowed_image_formats:
         return "image", "image_upscale"
     if ext in settings.allowed_video_formats:
         return "video", "video_upscale"
-    raise HTTPException(status_code=400, detail=f"Unsupported file format: {ext}")
+    raise ApiError(400, "unsupported_format", f"Unsupported file format: {ext}", format=ext)
 
 
 OUTPUT_FORMATS = {
@@ -133,7 +157,7 @@ def _output_format_for(file_type: str, requested: Optional[str], filename: str) 
 def _validate_scale(file_type: str, scale: int) -> None:
     if scale not in RESOLUTION_LABELS[file_type]:
         detail = "Scale must be 2 (1080p), 3 (2K), or 4 (4K)" if file_type == "video" else "Scale must be 2 (HD), 4 (2K), or 8 (8K)"
-        raise HTTPException(status_code=400, detail=detail)
+        raise ApiError(400, "invalid_scale", detail, scale=scale)
 
 
 def check_plan_limits(db: Session, user_id: Optional[UUID], file_types: list[str], scale: int) -> None:
@@ -245,9 +269,23 @@ def create_jobs(
     sharpening: int,
     face_enhance_enabled: bool,
     output_format: str,
+    idempotency_key: Optional[str] = None,
+    guest_token_hash: Optional[str] = None,
 ) -> list[ProcessingJob]:
     """Validate, check plan limits and credits, store the uploads and queue one
-    job per file. All-or-nothing: if any file can't be accepted, nothing is kept."""
+    job per file. All-or-nothing: if any file can't be accepted, nothing is kept.
+
+    With an Idempotency-Key (signed-in users only), a repeat of the same request
+    returns the jobs it already created: nothing is stored, queued or charged twice."""
+    keys = [f"{idempotency_key}:{i}" for i in range(len(files))] if (user_id and idempotency_key) else None
+    if keys:
+        existing = {j.idempotency_key: j for j in db.query(ProcessingJob).filter(
+            ProcessingJob.user_id == user_id, ProcessingJob.idempotency_key.in_(keys)).all()}
+        if len(existing) == len(keys):
+            return [existing[k] for k in keys]
+        if existing:
+            raise _limit_error(409, "idempotency_conflict",
+                               "This Idempotency-Key was used for a different upload. Use a new key.")
     if face_enhance_enabled and not FACE_ENHANCE_AVAILABLE:
         # Not implemented by any processor yet: ignore the flag, never charge for it
         logger.info("face_enhance requested but not available; ignored and not charged")
@@ -266,8 +304,12 @@ def create_jobs(
         for file, (file_type, job_type) in zip(files, types):
             job_id = uuid4()
             file.file.seek(0, 2)
-            size_mb = file.file.tell() / (1024 * 1024)
+            size_bytes = file.file.tell()
+            size_mb = size_bytes / (1024 * 1024)
             file.file.seek(0)
+            if size_bytes > settings.max_file_size_mb * 1024 * 1024:
+                raise ApiError(413, "file_too_large", f"{file.filename} is larger than the {settings.max_file_size_mb} MB limit",
+                               max_mb=settings.max_file_size_mb)
             key = input_key(job_id, file.filename)
             stored_ids.append(job_id)
             storage.save_fileobj(file.file, key)
@@ -280,9 +322,18 @@ def create_jobs(
                 sharpening_enabled=sharpening > 0,
                 face_enhance_enabled=face_enhance_enabled,
             )
+            token = None
+            token_hash = None
+            if user_id is None:
+                if guest_token_hash:
+                    token_hash = guest_token_hash  # the upload session's token also opens its job
+                else:
+                    token, token_hash = new_job_token()
             job = ProcessingJob(
                 id=job_id,
                 user_id=user_id,
+                idempotency_key=keys[len(jobs)] if keys else None,
+                access_token_hash=token_hash,
                 job_type=job_type,
                 status="pending",
                 input_filename=file.filename,
@@ -297,16 +348,23 @@ def create_jobs(
             db.flush()
             if user_id and job.credits_reserved > 0:
                 _reserve_credits(db, user_id, job, size_mb, scale)
+            job.guest_token = token  # returned once, to the creator; never stored
             jobs.append(job)
             logger.info(f"Accepted {job_type}: {file.filename} ({size_mb:.2f}MB, {scale}x, {job.credits_reserved} credits)")
         db.commit()
-    except Exception:
+    except Exception as e:
         db.rollback()
         for stored_id in stored_ids:
             try:
                 storage.delete_prefix(job_prefix(stored_id))
             except Exception:
                 pass
+        if keys and isinstance(e, IntegrityError):
+            # A concurrent retry with the same key won the race: return its jobs
+            winners = {j.idempotency_key: j for j in db.query(ProcessingJob).filter(
+                ProcessingJob.user_id == user_id, ProcessingJob.idempotency_key.in_(keys)).all()}
+            if len(winners) == len(keys):
+                return [winners[k] for k in keys]
         raise
 
     for job in jobs:
@@ -320,11 +378,19 @@ def create_jobs(
             db.commit()
             raise HTTPException(status_code=503, detail={"code": "queue_unavailable", "message": "Failed to queue job"})
     for job in jobs:
+        token = getattr(job, "guest_token", None)
         db.refresh(job)
+        job.guest_token = token
     return jobs
 
 
-@router.post("", response_model=ProcessingJobResponse)
+def _created(job: ProcessingJob) -> JobCreatedResponse:
+    data = JobCreatedResponse.from_job(job)
+    data.access_token = getattr(job, "guest_token", None)
+    return data
+
+
+@router.post("", response_model=JobCreatedResponse)
 async def create_job(
     request: Request,
     file: UploadFile = File(...),
@@ -333,10 +399,18 @@ async def create_job(
     sharpening: int = Form(0),  # 0-100 slider value
     face_enhance_enabled: bool = Form(False),
     output_format: str = Form("png"),  # png, jpg, webp for images; mp4, webm, mov for videos
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key", max_length=200),
+    user_id: Optional[UUID] = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
     """
     Create an upscaling job.
+
+    Guests get an `access_token` in the response: keep it, and send it as the
+    X-Job-Token header to read, download or cancel the job.
+
+    Signed-in clients may send an Idempotency-Key header. Repeating the request with
+    the same key returns the same job(s) without a second upload or charge.
 
     - Anonymous: HD image / 1080p video only
     - Signed in: limited by the plan (max resolution, concurrent jobs) and credits
@@ -344,10 +418,11 @@ async def create_job(
     Errors carry a code: login_required (401), insufficient_credits (402),
     plan_resolution_limit (403), concurrent_job_limit (429).
     """
-    user_id = _optional_user_id(request)
     logger.info(f"Job creation: scale={scale}, denoise={denoise}, sharpening={sharpening}, user_id={user_id}")
+    enforce_job_creation(request, user_id, 1)
     try:
-        return create_jobs(db, user_id, [file], scale, denoise, sharpening, face_enhance_enabled, output_format)[0]
+        return _created(create_jobs(db, user_id, [file], scale, denoise, sharpening, face_enhance_enabled, output_format,
+                                    idempotency_key)[0])
     except HTTPException:
         raise
     except Exception as e:
@@ -355,7 +430,7 @@ async def create_job(
         raise HTTPException(status_code=500, detail="Failed to create job")
 
 
-@router.post("/batch")
+@router.post("/batch", response_model=BatchJobsResponse)
 async def create_batch(
     request: Request,
     files: list[UploadFile] = File(..., description="One or more files; one job is created per file"),
@@ -364,6 +439,8 @@ async def create_batch(
     sharpening: int = Form(0),
     face_enhance_enabled: bool = Form(False),
     output_format: str = Form("png"),
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key", max_length=200),
+    user_id: Optional[UUID] = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
     """
@@ -375,19 +452,20 @@ async def create_batch(
     """
     if not files:
         raise HTTPException(status_code=400, detail="At least one file is required")
-    user_id = _optional_user_id(request)
     logger.info(f"Batch creation: {len(files)} file(s), scale={scale}, user_id={user_id}")
+    enforce_job_creation(request, user_id, len(files))
     try:
-        jobs = create_jobs(db, user_id, files, scale, denoise, sharpening, face_enhance_enabled, output_format)
+        jobs = create_jobs(db, user_id, files, scale, denoise, sharpening, face_enhance_enabled, output_format,
+                           idempotency_key)
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error creating batch: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to create jobs")
-    return {"count": len(jobs), "jobs": [ProcessingJobResponse.model_validate(j) for j in jobs]}
+    return {"count": len(jobs), "jobs": [_created(j) for j in jobs]}
 
 
-@router.post("/debug-create", response_model=ProcessingJobResponse)
+@router.post("/debug-create", response_model=ProcessingJobResponse, include_in_schema=False)
 async def debug_create_job(db: Session = Depends(get_db)):
     """Debug endpoint to test job creation."""
     from src.models import User
@@ -413,40 +491,33 @@ async def debug_create_job(db: Session = Depends(get_db)):
 @router.get("/{job_id}", response_model=ProcessingJobResponse)
 async def get_job_status(
     job_id: UUID,
+    user_id: Optional[UUID] = Depends(get_optional_user),
+    token: Optional[str] = Depends(get_job_token),
     db: Session = Depends(get_db),
 ):
-    """Get job status and progress."""
-    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
-
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    # Check ownership (optional - free tier can view any job for now)
-    # if job.user_id and job.user_id != user_id:
-    #     raise HTTPException(status_code=403, detail="Not your job")
-
-    return job
+    """Get job status and progress. Owners (account jobs) or guests with the job's X-Job-Token only; otherwise 404."""
+    job = load_job_for(db, job_id, user_id, token)
+    return ProcessingJobResponse.from_job(job)
 
 
-@router.get("", response_model=list[ProcessingJobResponse])
+@router.get("", response_model=JobPage)
 async def list_jobs(
     user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
-    limit: int = 50,
+    limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+    cursor: Optional[str] = None,
 ):
-    """List user's jobs (most recent first). Requires authentication."""
-
-    jobs = db.query(ProcessingJob).filter(
-        ProcessingJob.user_id == user_id,
-    ).order_by(ProcessingJob.created_at.desc()).limit(limit).all()
-
-    return jobs
+    """List the user's jobs, newest first, one page at a time: pass next_cursor back as `cursor`."""
+    items, next_cursor = paginate(
+        db.query(ProcessingJob).filter(ProcessingJob.user_id == user_id), ProcessingJob, cursor, limit)
+    return {"items": [ProcessingJobResponse.from_job(j) for j in items], "next_cursor": next_cursor}
 
 
 @router.post("/{job_id}/cancel", status_code=204)
 async def cancel_job(
     job_id: UUID,
-    user_id: UUID = Depends(get_current_user),
+    user_id: Optional[UUID] = Depends(get_optional_user),
+    token: Optional[str] = Depends(get_job_token),
     db: Session = Depends(get_db),
 ):
     """Cancel a pending or processing job.
@@ -454,13 +525,7 @@ async def cancel_job(
     The job is marked cancelled and its reserved credits are refunded (once,
     with a 'refund' ledger row). A queued task is revoked; a running worker
     notices within about a second and kills the script and its ffmpeg."""
-    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
-
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    if job.user_id and job.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Not your job")
+    job = load_job_for(db, job_id, user_id, token)
 
     # Atomic: only one of cancel / completion / failure can move the job out of an active state
     changed = db.query(ProcessingJob).filter(
@@ -475,7 +540,7 @@ async def cancel_job(
         db.refresh(job)
         if job.status == "cancelled":
             return  # already cancelled: nothing more to do, no second refund
-        raise HTTPException(status_code=400, detail="Cannot cancel completed or failed jobs")
+        raise ApiError(409, "job_not_cancellable", "Cannot cancel completed or failed jobs", status=job.status)
 
     db.refresh(job)
     refunded = refund_job(db, job, "job cancelled")
@@ -487,17 +552,12 @@ async def cancel_job(
 @router.delete("/{job_id}", status_code=204)
 async def delete_job(
     job_id: UUID,
-    user_id: UUID = Depends(get_current_user),
+    user_id: Optional[UUID] = Depends(get_optional_user),
+    token: Optional[str] = Depends(get_job_token),
     db: Session = Depends(get_db),
 ):
     """Delete a job and its files."""
-    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
-
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    if job.user_id and job.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Not your job")
+    job = load_job_for(db, job_id, user_id, token)
 
     # Delete files
     try:
@@ -511,7 +571,7 @@ async def delete_job(
     db.commit()
 
 
-@router.delete("", status_code=200)
+@router.delete("", status_code=200, response_model=DeleteJobsResponse)
 async def delete_all_jobs(
     user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -534,20 +594,23 @@ async def delete_all_jobs(
     return {"deleted_count": deleted_count, "message": f"Deleted {deleted_count} job(s)"}
 
 
-@router.get("/{job_id}/download")
+RESULT_FILE_RESPONSE = {
+    200: {
+        "description": "The result file, with the media type of its format (image/png, video/mp4, ...)",
+        "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+    }
+}
+
+
+@router.get("/{job_id}/download", responses=RESULT_FILE_RESPONSE)
 async def download_result(
     job_id: UUID,
-    user_id: UUID = Depends(get_current_user),
+    user_id: Optional[UUID] = Depends(get_optional_user),
+    token: Optional[str] = Depends(get_job_token),
     db: Session = Depends(get_db),
 ):
-    """Download the upscaled result."""
-    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
-
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    if job.user_id and job.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Not your job")
+    """Download the upscaled result. Owners, or guests with the job's X-Job-Token."""
+    job = load_job_for(db, job_id, user_id, token)
 
     if job.status != "completed":
         raise HTTPException(status_code=400, detail=f"Job status is {job.status}, not completed")
@@ -558,7 +621,7 @@ async def download_result(
     storage = get_storage()
     key = job.output_file_path
     if not storage.exists(key):
-        raise HTTPException(status_code=404, detail="Output file has been deleted")
+        raise ApiError(410, "output_expired", "The result was deleted after the retention period")
 
     # Correct filename (URL-encoded for special chars)
     filename = Path(key).name
@@ -567,36 +630,20 @@ async def download_result(
 
     local_path = storage.local_path(key)
     if local_path is not None:
-        return FileResponse(path=local_path, media_type="application/octet-stream", filename=filename, headers=headers)
+        return FileResponse(path=local_path, media_type=media_type_for(filename), filename=filename, headers=headers)
 
     # Remote object storage: stream through the API so the browser never needs
     # direct access to the bucket
     headers["Content-Length"] = str(storage.size(key))
-    return StreamingResponse(storage.iter_bytes(key), media_type="application/octet-stream", headers=headers)
+    return StreamingResponse(storage.iter_bytes(key), media_type=media_type_for(filename), headers=headers)
 
 
-@router.get("/credits/wallet")
+@router.get("/credits/wallet", response_model=WalletResponse)
 async def get_user_credits(
-    request: Request,
+    user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Get user's credit wallet balance. Requires authentication."""
-    auth_header = request.headers.get("authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authentication required")
-
-    try:
-        from ..security import verify_token
-        scheme, credentials_str = auth_header.split(" ", 1)
-        if scheme.lower() != "bearer":
-            raise HTTPException(status_code=401, detail="Invalid auth scheme")
-
-        token_data = verify_token(credentials_str)
-        user_id = token_data["user_id"]
-    except Exception as e:
-        logger.warning(f"Auth failed: {e}")
-        raise HTTPException(status_code=401, detail="Invalid token")
-
     wallet = db.query(CreditWallet).filter(CreditWallet.user_id == user_id).first()
     if not wallet:
         wallet = CreditWallet(user_id=user_id, subscription_credits=0.0, purchased_credits=0.0)
@@ -611,7 +658,7 @@ async def get_user_credits(
     }
 
 
-@router.post("/credits/estimate")
+@router.post("/credits/estimate", response_model=CreditEstimateResponse)
 async def estimate_credits(
     file_size_mb: float = Form(...),
     scale: int = Form(4),
@@ -648,40 +695,18 @@ async def estimate_credits(
     }
 
 
-@router.get("/credits/transactions")
+@router.get("/credits/transactions", response_model=TransactionPage)
 async def get_credit_transactions(
-    request: Request,
-    limit: int = 50,
-    offset: int = 0,
+    limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+    cursor: Optional[str] = None,
+    user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Get user's credit transaction history. Requires authentication."""
-    auth_header = request.headers.get("authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authentication required")
-
-    try:
-        from ..security import verify_token
-        scheme, credentials_str = auth_header.split(" ", 1)
-        if scheme.lower() != "bearer":
-            raise HTTPException(status_code=401, detail="Invalid auth scheme")
-
-        token_data = verify_token(credentials_str)
-        user_id = token_data["user_id"]
-    except Exception as e:
-        logger.warning(f"Auth failed: {e}")
-        raise HTTPException(status_code=401, detail="Invalid token")
-
-    transactions = db.query(CreditTransaction).filter(
-        CreditTransaction.user_id == user_id
-    ).order_by(
-        CreditTransaction.created_at.desc()
-    ).limit(limit).offset(offset).all()
-
-    total = db.query(CreditTransaction).filter(CreditTransaction.user_id == user_id).count()
-
+    """The user's credit transactions, newest first, one page at a time (pass next_cursor as `cursor`)."""
+    items, next_cursor = paginate(
+        db.query(CreditTransaction).filter(CreditTransaction.user_id == user_id), CreditTransaction, cursor, limit)
     return {
-        "transactions": [
+        "items": [
             {
                 "id": str(t.id),
                 "type": t.transaction_type,
@@ -689,9 +714,7 @@ async def get_credit_transactions(
                 "description": t.description,
                 "created_at": t.created_at.isoformat(),
             }
-            for t in transactions
+            for t in items
         ],
-        "total": total,
-        "limit": limit,
-        "offset": offset,
+        "next_cursor": next_cursor,
     }

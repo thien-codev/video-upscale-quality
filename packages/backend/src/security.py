@@ -5,12 +5,15 @@ from typing import Optional
 from uuid import UUID
 
 from jose import JWTError, jwt
+from jose.exceptions import ExpiredSignatureError
 import bcrypt
-from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer
-from starlette.authentication import AuthCredentials
+from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
 
 from .config import get_settings
+from .db import get_db
+from .errors import ApiError
 
 settings = get_settings()
 
@@ -18,8 +21,8 @@ settings = get_settings()
 # at the schema level so two different passwords can never share a hash.
 BCRYPT_MAX_BYTES = 72
 
-# HTTP Bearer scheme
-security = HTTPBearer()
+# HTTP Bearer scheme. auto_error=False so a missing header gets our 401 shape.
+security = HTTPBearer(auto_error=False)
 
 
 def hash_password(password: str) -> str:
@@ -37,6 +40,13 @@ def verify_password(plain_password: str, hashed_password: Optional[str]) -> bool
         return False
 
 
+def safe_equal(a: str, b: str) -> bool:
+    """Constant-time string comparison."""
+    import hmac
+
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
 def create_access_token(user_id: UUID, expires_delta: Optional[timedelta] = None) -> str:
     """
     Create a JWT access token.
@@ -49,7 +59,7 @@ def create_access_token(user_id: UUID, expires_delta: Optional[timedelta] = None
         JWT token string
     """
     if expires_delta is None:
-        expires_delta = timedelta(hours=settings.jwt_expiry_hours)
+        expires_delta = timedelta(minutes=settings.jwt_access_minutes)
 
     expire = datetime.utcnow() + expires_delta
 
@@ -57,6 +67,7 @@ def create_access_token(user_id: UUID, expires_delta: Optional[timedelta] = None
         "sub": str(user_id),  # subject = user_id
         "exp": expire,
         "iat": datetime.utcnow(),
+        "typ": "access",
     }
 
     encoded_jwt = jwt.encode(
@@ -68,60 +79,74 @@ def create_access_token(user_id: UUID, expires_delta: Optional[timedelta] = None
     return encoded_jwt
 
 
-def verify_token(token: str) -> dict:
-    """
-    Verify and decode a JWT token.
+UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer"}
 
-    Args:
-        token: JWT token string
 
-    Returns:
-        Decoded token payload
+def _auth_error(code: str, message: str) -> ApiError:
+    """401 in the shared shape, with the Bearer challenge header clients expect."""
+    return ApiError(401, code, message, headers=UNAUTHORIZED_HEADERS)
 
-    Raises:
-        HTTPException: If token is invalid or expired
-    """
+
+def decode_access_token(token: str) -> dict:
+    """Decode and check an access token. Raises 401 token_expired or invalid_token."""
     try:
-        payload = jwt.decode(
-            token,
-            settings.jwt_secret,
-            algorithms=[settings.jwt_algorithm]
-        )
-        user_id: str = payload.get("sub")
-        if user_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token",
-            )
-        return {"user_id": UUID(user_id)}
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
+    except ExpiredSignatureError:
+        raise _auth_error("token_expired", "Your session has expired. Refresh the token or sign in again.")
     except JWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-        )
+        raise _auth_error("invalid_token", "Invalid access token")
+    if payload.get("typ", "access") != "access" or not payload.get("sub"):
+        raise _auth_error("invalid_token", "Invalid access token")
+    try:
+        payload["user_id"] = UUID(str(payload["sub"]))
+    except ValueError:
+        raise _auth_error("invalid_token", "Invalid access token")
+    return payload
 
 
-async def get_current_user(credentials=Depends(security)) -> UUID:
-    """
-    Dependency to get current authenticated user.
+def verify_token(token: str) -> dict:
+    """Decode an access token and return {"user_id": UUID, ...claims}. Raises 401."""
+    return decode_access_token(token)
 
-    Usage:
-        @app.get("/profile")
-        async def get_profile(user_id: UUID = Depends(get_current_user)):
-            return {"user_id": user_id}
 
-    Args:
-        credentials: HTTP Bearer token from request
+def authenticate_token(token: str, db: Session) -> UUID:
+    """Full check of an access token: signature, expiry, user exists and is active."""
+    from .models import User  # avoid import cycle at module load
 
-    Returns:
-        User ID
+    claims = decode_access_token(token)
+    user = db.query(User).filter(User.id == claims["user_id"]).first()
+    if user is None:
+        raise _auth_error("invalid_token", "This account no longer exists")
+    if not user.is_active:
+        raise ApiError(403, "account_disabled", "User account is disabled")
+    return user.id
 
-    Raises:
-        HTTPException: If authentication fails
-    """
-    token = credentials.credentials
-    decoded = verify_token(token)
-    return decoded["user_id"]
+
+def get_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    db: Session = Depends(get_db),
+) -> UUID:
+    """The signed-in user's id. Every protected route depends on this.
+
+    401 codes: not_authenticated (no or non-Bearer header), token_expired,
+    invalid_token, session_revoked."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise _auth_error("not_authenticated", "Sign in to use this endpoint")
+    return authenticate_token(credentials.credentials, db)
+
+
+def get_optional_user(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    db: Session = Depends(get_db),
+) -> Optional[UUID]:
+    """None for guests (no Authorization header). A header that is present but
+    invalid or expired is a 401, never a silent guest."""
+    if not request.headers.get("authorization"):
+        return None
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise _auth_error("invalid_token", "Authorization header must be 'Bearer <token>'")
+    return authenticate_token(credentials.credentials, db)
 
 
 def is_admin_user(user) -> bool:

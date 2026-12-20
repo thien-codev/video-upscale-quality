@@ -1,6 +1,7 @@
 """Pydantic schemas for request/response validation."""
 
 from datetime import datetime
+from pathlib import Path
 from uuid import UUID
 from typing import Optional, Any
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
@@ -96,11 +97,46 @@ class AuthConfigResponse(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    """Authentication token response."""
+    """Authentication token response. `access_token` is short-lived; trade
+    `refresh_token` at POST /auth/refresh for a new pair (it rotates)."""
 
     access_token: str
     token_type: str = "bearer"
-    expires_in: int  # seconds
+    expires_in: int  # access token lifetime, seconds
+    refresh_token: Optional[str] = None
+    refresh_expires_in: Optional[int] = None  # seconds
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=20, max_length=1000)
+
+
+class GoogleTokenRequest(BaseModel):
+    """ID token from the Google Sign-In SDK on iOS or Android."""
+
+    id_token: str = Field(min_length=20, max_length=8192)
+    nonce: Optional[str] = Field(None, max_length=256)
+
+
+class AppleSignInRequest(BaseModel):
+    """Identity token from Sign in with Apple. Apple sends the name only to the app on the
+    first sign-in, so the app forwards it."""
+
+    identity_token: str = Field(min_length=20, max_length=8192)
+    nonce: Optional[str] = Field(None, max_length=256)
+    first_name: Optional[str] = Field(None, max_length=100)
+    last_name: Optional[str] = Field(None, max_length=100)
+
+
+class DeleteAccountRequest(BaseModel):
+    """Password accounts confirm with their password; Google/Apple accounts send nothing."""
+
+    password: Optional[str] = Field(None, max_length=255)
+
+
+class LogoutRequest(BaseModel):
+    refresh_token: Optional[str] = Field(None, min_length=20, max_length=1000)
+    device_token: Optional[str] = Field(None, max_length=512, description="Push token of this phone: stop pushing to it")
 
 
 class UserResponse(BaseModel):
@@ -114,6 +150,10 @@ class UserResponse(BaseModel):
     is_admin: bool = False
     email_verified: bool = False
     created_at: datetime
+    # Wallet totals, so the app needs only one call on start (issue #30)
+    subscription_credits: float = 0.0
+    purchased_credits: float = 0.0
+    total_credits: float = 0.0
 
     class Config:
         from_attributes = True
@@ -150,14 +190,15 @@ class CreateJobRequest(BaseModel):
 
 
 class ProcessingJobResponse(BaseModel):
-    """Processing job response."""
+    """Processing job response. Server file paths are never returned (issue #17)."""
 
     id: UUID
-    status: str  # 'pending', 'queued', 'processing', 'completed', 'failed'
+    status: str  # 'pending', 'queued', 'processing', 'completed', 'failed', 'cancelled'
     job_type: str  # 'image_upscale', 'video_upscale'
     input_filename: str
     input_file_type: str  # 'image' or 'video'
-    output_file_path: Optional[str]  # Path available when completed
+    output_filename: Optional[str] = None  # name of the result file, set when completed
+    result_available: bool = False  # True while the result file is still stored
     progress_percentage: int
     credits_reserved: float
     credits_consumed: float
@@ -171,10 +212,53 @@ class ProcessingJobResponse(BaseModel):
     class Config:
         from_attributes = True
 
+    @classmethod
+    def from_job(cls, job) -> "ProcessingJobResponse":
+        data = cls.model_validate(job)
+        data.output_filename = Path(job.output_file_path).name if job.output_file_path else None
+        data.result_available = bool(job.output_file_path) and job.files_deleted_at is None and job.status == "completed"
+        return data
+
+
+class JobPage(BaseModel):
+    """One page of jobs. next_cursor is null on the last page."""
+
+    items: list[ProcessingJobResponse]
+    next_cursor: Optional[str] = None
+
+
+class JobCreatedResponse(ProcessingJobResponse):
+    """Returned by job creation. `access_token` is set only for guest jobs: send it as
+    X-Job-Token to read, download or cancel that job without an account (issue #18)."""
+
+    access_token: Optional[str] = None
+
+
+class BatchJobsResponse(BaseModel):
+    count: int
+    jobs: list[JobCreatedResponse]
+
+
+
 
 # ============================================================================
 # Billing & Credits Schemas
 # ============================================================================
+
+class TransactionItem(BaseModel):
+    id: str
+    type: str
+    amount: float
+    description: Optional[str] = None
+    created_at: str
+
+
+class TransactionPage(BaseModel):
+    """One page of credit transactions, newest first."""
+
+    items: list[TransactionItem]
+    next_cursor: Optional[str] = None
+
 
 class CreditWalletResponse(BaseModel):
     """Credit wallet response."""

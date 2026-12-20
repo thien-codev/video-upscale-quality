@@ -29,7 +29,7 @@ def subscribe(db, username, plan):
 def test_anonymous_gets_401_with_code_above_free_tier(app_client, queued):
     r = upload(app_client, scale=4)
     assert r.status_code == 401
-    assert r.json()["detail"]["code"] == "login_required"
+    assert r.json()["error"]["code"] == "login_required"
     # 2K video (scale 3) is no longer a way around the login check
     r = upload(app_client, name="v.mp4", mime="video/mp4", scale=3, data=b"\x00" * 100)
     assert r.status_code == 401
@@ -39,12 +39,13 @@ def test_anonymous_gets_401_with_code_above_free_tier(app_client, queued):
 def test_free_user_gets_403_for_4k_video_and_8k_image(app_client, auth_headers, queued):
     r = upload(app_client, auth_headers, name="clip.mp4", mime="video/mp4", scale=4, data=b"\x00" * 100)
     assert r.status_code == 403, r.text
-    detail = r.json()["detail"]
-    assert detail["code"] == "plan_resolution_limit"
+    err = r.json()["error"]
+    assert err["code"] == "plan_resolution_limit"
+    detail = err["details"]
     assert (detail["plan"], detail["requested"], detail["max_allowed"]) == ("free", "4k", "2k")
 
     r = upload(app_client, auth_headers, scale=8)
-    assert r.status_code == 403 and r.json()["detail"]["requested"] == "8k"
+    assert r.status_code == 403 and r.json()["error"]["details"]["requested"] == "8k"
     assert queued == []  # nothing was queued or charged
 
 
@@ -66,8 +67,9 @@ def test_concurrent_job_limit_returns_429_with_code(app_client, auth_headers, qu
     assert upload(app_client, auth_headers).status_code == 200  # free plan: 1 active job
     r = upload(app_client, auth_headers)
     assert r.status_code == 429
-    detail = r.json()["detail"]
-    assert detail["code"] == "concurrent_job_limit" and detail["limit"] == 1 and detail["active"] == 1
+    err = r.json()["error"]
+    detail = err["details"]
+    assert err["code"] == "concurrent_job_limit" and detail["limit"] == 1 and detail["active"] == 1
 
     # when the first job finishes, the user can start another
     db_session.query(ProcessingJob).update({ProcessingJob.status: "completed"})
@@ -83,7 +85,7 @@ def test_pro_plan_concurrency_and_global_ceiling(app_client, auth_headers, queue
     for _ in range(3):
         assert upload(app_client, auth_headers).status_code == 200
     r = upload(app_client, auth_headers)
-    assert r.status_code == 429 and r.json()["detail"]["limit"] == 3
+    assert r.status_code == 429 and r.json()["error"]["details"]["limit"] == 3
 
 
 def test_insufficient_credits_is_402_not_500(app_client, auth_headers, queued, db_session):
@@ -92,5 +94,5 @@ def test_insufficient_credits_is_402_not_500(app_client, auth_headers, queued, d
     db_session.commit()
     r = upload(app_client, auth_headers)
     assert r.status_code == 402
-    assert r.json()["detail"]["code"] == "insufficient_credits"
+    assert r.json()["error"]["code"] == "insufficient_credits"
     assert db_session.query(ProcessingJob).count() == 0

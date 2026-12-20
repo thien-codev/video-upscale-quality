@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import CreditTransaction, CreditWallet, ProcessingJob, User
+from ..api_models import (AdminJobsResponse, AdminStats, AdminUsersResponse, CreditAdjustmentResponse)
 from ..security import get_current_user, is_admin_user
 
 router = APIRouter(prefix="/admin")
@@ -42,7 +43,7 @@ def _job_row(job: ProcessingJob, email: Optional[str] = None) -> dict:
     }
 
 
-@router.get("/stats")
+@router.get("/stats", response_model=AdminStats)
 def admin_stats(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     by_status = dict(db.query(ProcessingJob.status, func.count(ProcessingJob.id)).group_by(ProcessingJob.status).all())
     return {
@@ -54,7 +55,7 @@ def admin_stats(admin: User = Depends(require_admin), db: Session = Depends(get_
     }
 
 
-@router.get("/users")
+@router.get("/users", response_model=AdminUsersResponse)
 def admin_list_users(
     q: Optional[str] = Query(None, description="Filter by email or username"),
     limit: int = Query(50, le=200),
@@ -95,7 +96,7 @@ def admin_list_users(
     }
 
 
-@router.get("/jobs")
+@router.get("/jobs", response_model=AdminJobsResponse)
 def admin_list_jobs(
     status_filter: Optional[str] = Query(None, alias="status"),
     user_id: Optional[UUID] = None,
@@ -114,7 +115,7 @@ def admin_list_jobs(
     return {"total": total, "jobs": [_job_row(job, email) for job, email in rows]}
 
 
-@router.get("/jobs/failed")
+@router.get("/jobs/failed", response_model=AdminJobsResponse)
 def admin_failed_jobs(limit: int = Query(50, le=200), admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     return admin_list_jobs(status_filter="failed", user_id=None, limit=limit, offset=0, admin=admin, db=db)
 
@@ -124,7 +125,7 @@ class CreditAdjustment(BaseModel):
     reason: str = Field(..., min_length=3, max_length=500)
 
 
-@router.post("/users/{user_id}/credits")
+@router.post("/users/{user_id}/credits", response_model=CreditAdjustmentResponse)
 def admin_adjust_credits(
     user_id: UUID,
     body: CreditAdjustment,

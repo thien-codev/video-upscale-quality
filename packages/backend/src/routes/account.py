@@ -5,18 +5,29 @@ import hashlib
 import logging
 import secrets
 from datetime import datetime, timedelta
+from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..api_models import EmailMessageResponse, MessageResponse
 from ..config import get_settings
 from ..db import get_db
 from ..mailer import send_mail
-from ..models import AuthToken, User
-from ..schemas import ChangePasswordRequest, ForgotPasswordRequest, ResetPasswordRequest, VerifyEmailRequest
+from ..errors import ApiError
+from ..models import AuthToken, CreditTransaction, Device, Payment, ProcessingJob, User
+from ..schemas import DeleteAccountRequest, ChangePasswordRequest, ForgotPasswordRequest, ResetPasswordRequest, VerifyEmailRequest
 from ..security import get_current_user, hash_password, verify_password
+from ..models import RefreshToken
+
+
+def revoke_all_refresh_tokens(db, user_id) -> None:
+    """Revoke every refresh token of the account (password change, reset, sign out everywhere)."""
+    db.query(RefreshToken).filter(
+        RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None)
+    ).update({RefreshToken.revoked_at: datetime.utcnow()}, synchronize_session=False)
 
 router = APIRouter(prefix="/auth")
 logger = logging.getLogger(__name__)
@@ -71,7 +82,7 @@ def send_verification_email(db: Session, user: User) -> None:
     )
 
 
-@router.post("/password/forgot", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/password/forgot", status_code=status.HTTP_202_ACCEPTED, response_model=MessageResponse)
 def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
     """Email a reset link. Always answers the same way so it can't be used to
     find out which emails have accounts."""
@@ -93,7 +104,7 @@ def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
     return {"message": "If an account exists for that email, a reset link is on its way."}
 
 
-@router.post("/password/reset")
+@router.post("/password/reset", response_model=MessageResponse)
 def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
     """Set a new password with a reset token (single use, expiring)."""
     user = consume_token(db, body.token, PASSWORD_RESET)
@@ -101,6 +112,7 @@ def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=400, detail={"code": "invalid_token", "message": "This link is invalid."})
     user.password_hash = hash_password(body.new_password)
+    revoke_all_refresh_tokens(db, user.id)  # a new password ends every other sign-in
     user.email_verified = True  # they proved they own the inbox
     db.commit()
     logger.info("password reset", extra={"user_id": str(user.id)})
@@ -125,11 +137,12 @@ def change_password(
     if verify_password(body.new_password, user.password_hash):
         raise HTTPException(status_code=400, detail={"code": "same_password", "message": "The new password must be different"})
     user.password_hash = hash_password(body.new_password)
+    revoke_all_refresh_tokens(db, user.id)  # a new password ends every other sign-in
     db.commit()
     logger.info("password changed", extra={"user_id": str(user.id)})
 
 
-@router.post("/email/verify")
+@router.post("/email/verify", response_model=EmailMessageResponse)
 def verify_email(body: VerifyEmailRequest, db: Session = Depends(get_db)):
     user = consume_token(db, body.token, EMAIL_VERIFY)
     user.email_verified = True
@@ -137,7 +150,7 @@ def verify_email(body: VerifyEmailRequest, db: Session = Depends(get_db)):
     return {"message": "Your email address is confirmed.", "email": user.email}
 
 
-@router.post("/email/verify/resend", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/email/verify/resend", status_code=status.HTTP_202_ACCEPTED, response_model=MessageResponse)
 def resend_verification(user_id: UUID = Depends(get_current_user), db: Session = Depends(get_db)):
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -146,3 +159,56 @@ def resend_verification(user_id: UUID = Depends(get_current_user), db: Session =
         return {"message": "Your email address is already confirmed."}
     send_verification_email(db, user)
     return {"message": "A new confirmation link is on its way."}
+
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(
+    body: Optional[DeleteAccountRequest] = None,
+    user_id: UUID = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Delete the account and its data (required by the App Store and Google Play).
+
+    Deleted: the user, sign-in tokens, wallet, subscription, jobs, job events and every
+    stored upload and result file. Kept, anonymized: credit ledger rows and payment
+    records (user_id cleared, free-text description replaced), because they are financial
+    records. Password accounts must send their password."""
+    from .jobs import _revoke_task, delete_job_files  # jobs imports are heavy; keep them lazy
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.password_hash:
+        if not body or not body.password or not verify_password(body.password, user.password_hash):
+            raise ApiError(400, "wrong_password", "Enter your password to delete the account")
+
+    # Stop running work and remove every stored file first: if this fails nothing was deleted
+    jobs = db.query(ProcessingJob).filter(ProcessingJob.user_id == user_id).all()
+    for job in jobs:
+        if job.status in ("pending", "queued", "processing"):
+            job.status = "cancelled"
+            _revoke_task(job.id)
+    db.flush()
+    for job in jobs:
+        try:
+            delete_job_files(job)
+        except Exception:
+            logger.exception("could not delete files of job %s during account deletion", job.id)
+            raise ApiError(500, "deletion_failed", "Could not remove your files. Nothing was deleted; try again.")
+
+    # Ledger and payments: keep, anonymized
+    db.query(CreditTransaction).filter(CreditTransaction.user_id == user_id).update(
+        {CreditTransaction.user_id: None, CreditTransaction.job_id: None,
+         CreditTransaction.description: "Account deleted"}, synchronize_session=False)
+    db.query(Payment).filter(Payment.user_id == user_id).update({Payment.user_id: None}, synchronize_session=False)
+
+    for job in jobs:
+        db.delete(job)
+    db.query(RefreshToken).filter(RefreshToken.user_id == user_id).delete(synchronize_session=False)
+    db.query(AuthToken).filter(AuthToken.user_id == user_id).delete(synchronize_session=False)
+    db.query(Device).filter(Device.user_id == user_id).delete(synchronize_session=False)
+    db.flush()
+    db.expire(user)
+    db.delete(user)
+    db.commit()
+    logger.info("account deleted", extra={"user_id": str(user_id)})

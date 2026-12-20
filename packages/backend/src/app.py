@@ -12,6 +12,9 @@ from pathlib import Path
 
 from .config import get_settings
 from .db import init_db
+from .api_models import HealthResponse
+from .upload_limits import UploadSizeLimitMiddleware
+from .errors import ERROR_RESPONSES, install_error_handlers
 from .logging_config import configure_logging, request_id_var
 
 settings = get_settings()
@@ -47,6 +50,8 @@ def create_app() -> FastAPI:
     except Exception as e:  # e.g. tables not migrated yet
         logger.warning(f"Could not seed pricing plans: {e}")
 
+    install_error_handlers(app)
+
     # Middleware: CORS
     app.add_middleware(
         CORSMiddleware,
@@ -56,6 +61,9 @@ def create_app() -> FastAPI:
         allow_headers=settings.cors_headers,
         expose_headers=["content-disposition", "x-request-id"],
     )
+
+    # Middleware: refuse oversized uploads while they arrive (issue #19)
+    app.add_middleware(UploadSizeLimitMiddleware)
 
     # Middleware: Gzip compression
     app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -87,19 +95,25 @@ def create_app() -> FastAPI:
             request_id_var.reset(token)
 
     # Health check endpoint
-    @app.get("/health")
+    @app.get("/health", response_model=HealthResponse)
     async def health_check():
         """Health check endpoint."""
         return {"status": "ok", "version": settings.app_version}
 
     # Import and include routers
-    from .routes import auth, account, jobs, admin, billing
+    from .routes import auth, account, jobs, results, uploads, live, admin, billing, purchases, app_config
 
-    app.include_router(auth.router, prefix="/api/v1", tags=["auth"])
-    app.include_router(account.router, prefix="/api/v1", tags=["auth"])
-    app.include_router(jobs.router, prefix="/api/v1", tags=["jobs"])
-    app.include_router(admin.router, prefix="/api/v1", tags=["admin"])
-    app.include_router(billing.router, prefix="/api/v1", tags=["billing"])
+    app.include_router(auth.router, prefix="/api/v1", tags=["auth"], responses=ERROR_RESPONSES)
+    app.include_router(account.router, prefix="/api/v1", tags=["auth"], responses=ERROR_RESPONSES)
+    app.include_router(jobs.router, prefix="/api/v1", tags=["jobs"], responses=ERROR_RESPONSES)
+    app.include_router(live.devices_router, prefix="/api/v1", tags=["devices"], responses=ERROR_RESPONSES)
+    app.include_router(live.events_router, prefix="/api/v1", tags=["jobs"], responses=ERROR_RESPONSES)
+    app.include_router(uploads.router, prefix="/api/v1", tags=["uploads"], responses=ERROR_RESPONSES)
+    app.include_router(results.router, prefix="/api/v1", tags=["jobs"], responses=ERROR_RESPONSES)
+    app.include_router(admin.router, prefix="/api/v1", tags=["admin"], responses=ERROR_RESPONSES)
+    app.include_router(billing.router, prefix="/api/v1", tags=["billing"], responses=ERROR_RESPONSES)
+    app.include_router(purchases.router, prefix="/api/v1", tags=["billing"], responses=ERROR_RESPONSES)
+    app.include_router(app_config.router, prefix="/api/v1", tags=["app"], responses=ERROR_RESPONSES)
     # Google OAuth redirect target: /auth/google/callback (outside /api/v1)
     app.include_router(auth.google_router)
 
