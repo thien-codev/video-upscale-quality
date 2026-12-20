@@ -6,6 +6,7 @@ from uuid import uuid4
 from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, ForeignKey, Text, JSON, Index
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
+from sqlalchemy.sql.expression import false as sql_false
 
 from .db import Base
 
@@ -25,6 +26,7 @@ class User(Base):
     auth_provider = Column(String(50), default="password", nullable=False)  # 'password' or 'google'
     profile_picture_url = Column(String(1024), nullable=True)  # Profile picture from Google or other providers
     is_active = Column(Boolean, default=True)
+    is_admin = Column(Boolean, default=False, nullable=False, server_default=sql_false())
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -180,7 +182,7 @@ class CreditTransaction(Base):
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
     job_id = Column(UUID(as_uuid=True), ForeignKey("processing_jobs.id"), nullable=True)
 
-    transaction_type = Column(String(50), nullable=False)  # 'reserve', 'consume', 'refund', 'subscription_grant', 'purchase'
+    transaction_type = Column(String(50), nullable=False)  # 'grant', 'reserve', 'consume', 'refund', 'subscription_grant', 'purchase', 'admin_adjustment'
     credit_amount = Column(Float, nullable=False)
     balance_before = Column(Float, nullable=False)
     balance_after = Column(Float, nullable=False)

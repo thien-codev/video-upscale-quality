@@ -25,7 +25,7 @@ from ..schemas import (
     TokenResponse,
     UserResponse,
 )
-from ..security import hash_password, verify_password, create_access_token, get_current_user
+from ..security import hash_password, verify_password, create_access_token, get_current_user, is_admin_user
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +138,9 @@ def get_current_user_profile(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    return user
+    profile = UserResponse.model_validate(user)
+    profile.is_admin = is_admin_user(user)
+    return profile
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

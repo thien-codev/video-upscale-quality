@@ -140,7 +140,7 @@ export const authAPI = {
     }
   },
 
-  getCurrentUser: async (): Promise<{ id: string; email: string; username: string }> => {
+  getCurrentUser: async (): Promise<{ id: string; email: string; username: string; is_admin?: boolean; profile_picture_url?: string | null }> => {
     const response = await fetch(`${API_URL}/auth/me`, {
       headers: getHeaders(),
     });
@@ -280,13 +280,64 @@ export const jobsAPI = {
     return response.json();
   },
 
-  getCurrentUser: async (): Promise<{ id: string; email: string; username: string }> => {
+  getCurrentUser: async (): Promise<{ id: string; email: string; username: string; is_admin?: boolean; profile_picture_url?: string | null }> => {
     const response = await fetch(`${API_URL}/auth/me`, {
       headers: getHeaders(),
     });
     await handleResponse(response);
     if (!response.ok) throw new Error('Failed to fetch user profile');
     return response.json();
+  },
+};
+
+// Admin API (admin users only; the server returns 403 for everyone else)
+export interface AdminUser {
+  id: string;
+  email: string;
+  username: string | null;
+  auth_provider: string;
+  is_active: boolean;
+  is_admin: boolean;
+  credits: number;
+  job_count: number;
+  created_at: string;
+}
+
+export interface AdminJob {
+  id: string;
+  user_id: string | null;
+  user_email: string | null;
+  job_type: string;
+  status: string;
+  input_filename: string;
+  progress_percentage: number;
+  credits_reserved: number;
+  error_message: string | null;
+  worker_id: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+const adminGet = async <T,>(path: string): Promise<T> => {
+  const response = await fetch(`${API_URL}/admin${path}`, { headers: getHeaders() });
+  await handleResponse(response);
+  if (!response.ok) throw new Error(await errorMessage(response, 'Admin request failed'));
+  return response.json();
+};
+
+export const adminAPI = {
+  stats: () => adminGet<{ users: number; jobs_by_status: Record<string, number>; credits_outstanding: number }>('/stats'),
+  users: (q = '') => adminGet<{ total: number; users: AdminUser[] }>(`/users${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  jobs: (status = '') => adminGet<{ total: number; jobs: AdminJob[] }>(`/jobs${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  adjustCredits: async (userId: string, amount: number, reason: string) => {
+    const response = await fetch(`${API_URL}/admin/users/${userId}/credits`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({ amount, reason }),
+    });
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Credit adjustment failed'));
+    return response.json() as Promise<{ transaction_id: string; balance_before: number; balance_after: number }>;
   },
 };
 

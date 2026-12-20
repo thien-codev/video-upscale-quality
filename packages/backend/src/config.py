@@ -83,9 +83,13 @@ class Settings(BaseSettings):
     stripe_api_key: Optional[str] = None
     stripe_webhook_secret: Optional[str] = None
 
-    # Logging
+    # Logging: "json" for one JSON object per line (deployments), "text" for dev
     log_level: str = "INFO"
-    log_format: str = "json"
+    log_format: str = "text"
+    sentry_dsn: Optional[str] = None  # optional error tracking (needs sentry-sdk)
+
+    # Admin: these emails are treated as admins in addition to users.is_admin
+    admin_emails: list[str] = []
 
     class Config:
         env_file = ".env"

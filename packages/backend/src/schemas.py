@@ -77,6 +77,8 @@ class UserResponse(BaseModel):
     email: str
     username: Optional[str]
     auth_provider: str = "password"
+    profile_picture_url: Optional[str] = None
+    is_admin: bool = False
     created_at: datetime
 
     class Config:

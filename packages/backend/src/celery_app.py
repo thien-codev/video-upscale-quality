@@ -1,6 +1,7 @@
 """Celery configuration and task definitions."""
 
 from celery import Celery
+from celery.signals import setup_logging
 
 from .config import get_settings
 
@@ -27,6 +28,16 @@ celery_app.conf.update(
     worker_max_tasks_per_child=1000,
     result_expires=3600,  # Expire results after 1 hour
 )
+
+
+
+@setup_logging.connect
+def _configure_worker_logging(**kwargs):
+    """Use the app's logging (JSON when LOG_FORMAT=json) in workers and beat."""
+    from .logging_config import configure_logging
+
+    configure_logging(settings)
+
 
 # Import tasks so they're registered
 from . import workers, tasks  # noqa: F401, E402

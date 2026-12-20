@@ -8,6 +8,7 @@ import { SignIn } from './pages/SignIn';
 import { Pricing } from './pages/Pricing';
 import { Examples } from './pages/Examples';
 import { Settings } from './pages/Settings';
+import { Admin } from './pages/Admin';
 import { theme, globalStyles } from './theme';
 import { jobsAPI, Job, setTokenExpiredHandler } from './services/api';
 
@@ -22,6 +23,7 @@ interface User {
   email: string;
   username: string;
   profile_picture_url?: string | null;
+  is_admin?: boolean;
 }
 
 interface AppState {
@@ -259,6 +261,8 @@ function App() {
         return <Pricing onNavigate={navigate} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} />;
       case 'examples':
         return <Examples onNavigate={navigate} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} />;
+      case 'admin':
+        return <Admin onNavigate={navigate} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} />;
       case 'settings':
         return <Settings onNavigate={navigate} isAuthenticated={state.isAuthenticated} onLogout={handleLogout} user={state.user} />;
       default:
