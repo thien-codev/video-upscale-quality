@@ -50,9 +50,9 @@ def publish_job_event(job_id: UUID, event_type: str, progress: int = None, messa
 
 
 def _output_format(job: ProcessingJob) -> str:
-    original = Path(job.input_filename)
-    fmt = (job.config.get('output_format') or original.suffix.lstrip('.')).lower()
-    return fmt.lstrip('.')
+    from .routes.jobs import _output_format_for
+    file_type = 'video' if job.job_type == 'video_upscale' else 'image'
+    return _output_format_for(file_type, job.config.get('output_format'), job.input_filename)
 
 
 def _consume_credits(db, job: ProcessingJob) -> None:

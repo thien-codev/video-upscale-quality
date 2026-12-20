@@ -88,3 +88,19 @@ def test_batch_rejects_unsupported_file(app_client, auth_headers, queued, db_ses
     r = app_client.post(BATCH, headers=auth_headers, files=bad, data={"scale": "2"})
     assert r.status_code == 400
     assert db_session.query(ProcessingJob).count() == 0
+
+
+def test_video_never_gets_an_image_output_format(app_client, queued, db_session):
+    """The upload form defaults output_format to png; a video job must still write a video
+    (a .png target made ffmpeg fail with 'Cannot write more than one file')."""
+    r = app_client.post("/api/v1/jobs", files=[("file", ("clip.mp4", b"\x00" * 2048, "video/mp4"))],
+                        data={"scale": "2", "output_format": "png"})
+    assert r.status_code == 200, r.text
+    job = db_session.query(ProcessingJob).filter_by(input_filename="clip.mp4").one()
+    assert job.config["output_format"] == "mp4"
+
+    from src.workers import _output_format
+    legacy = ProcessingJob(job_type="video_upscale", input_filename="old.mov", config={"output_format": "png"})
+    assert _output_format(legacy) == "mov"
+    image = ProcessingJob(job_type="image_upscale", input_filename="a.jpg", config={"output_format": "mp4"})
+    assert _output_format(image) == "jpg"

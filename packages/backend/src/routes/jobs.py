@@ -110,6 +110,26 @@ def _file_type(filename: Optional[str]) -> tuple[str, str]:
     raise HTTPException(status_code=400, detail=f"Unsupported file format: {ext}")
 
 
+OUTPUT_FORMATS = {
+    "image": ("png", "jpg", "jpeg", "webp"),
+    "video": ("mp4", "webm", "mov"),
+}
+DEFAULT_OUTPUT_FORMAT = {"image": "png", "video": "mp4"}
+
+
+def _output_format_for(file_type: str, requested: Optional[str], filename: str) -> str:
+    """Pick an output format that fits the file type. A batch or a client may send one
+    format for every file (the form default is png), so a video never gets an image
+    format: fall back to the input's own extension, then to the type's default."""
+    requested = (requested or "").lower().lstrip(".")
+    if requested in OUTPUT_FORMATS[file_type]:
+        return requested
+    ext = Path(filename).suffix.lower().lstrip(".")
+    if ext in OUTPUT_FORMATS[file_type]:
+        return ext
+    return DEFAULT_OUTPUT_FORMAT[file_type]
+
+
 def _validate_scale(file_type: str, scale: int) -> None:
     if scale not in RESOLUTION_LABELS[file_type]:
         detail = "Scale must be 2 (1080p), 3 (2K), or 4 (4K)" if file_type == "video" else "Scale must be 2 (HD), 4 (2K), or 8 (8K)"
@@ -268,7 +288,7 @@ def create_jobs(
                 input_filename=file.filename,
                 input_file_type=file_type,
                 input_file_path=key,
-                config=dict(config),
+                config={**config, "output_format": _output_format_for(file_type, output_format, file.filename)},
                 selected_enhancements={"denoise": denoise > 0, "face_enhance": face_enhance_enabled},
                 credits_reserved=credits if user_id else 0.0,
                 retention_until=retention_until,
