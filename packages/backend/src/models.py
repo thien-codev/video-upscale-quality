@@ -83,6 +83,8 @@ class ProcessingJob(Base):
     # Guest jobs: SHA-256 of the random access token returned at creation (issue #18).
     # The token itself is never stored.
     access_token_hash = Column(String(64), nullable=True, index=True)
+    # Client-chosen Idempotency-Key (per user and file index), so a retried upload returns the job it made (issue #28)
+    idempotency_key = Column(String(255), nullable=True)
 
     job_type = Column(String(50), nullable=False)  # 'image_upscale', 'video_upscale'
     status = Column(String(50), default="pending", nullable=False, index=True)  # pending, queued, processing, completed, failed
@@ -133,6 +135,7 @@ class ProcessingJob(Base):
         Index("idx_user_status", "user_id", "status"),
         Index("idx_status_created", "status", "created_at"),
         Index("idx_retention_until", "retention_until"),  # For cleanup queries
+        Index("uq_jobs_user_idempotency", "user_id", "idempotency_key", unique=True),
     )
 
     def __repr__(self):

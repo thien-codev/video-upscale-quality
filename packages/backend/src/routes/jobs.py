@@ -24,6 +24,7 @@ from ..credits import FACE_ENHANCE_AVAILABLE, calculate_job_credits, format_cred
 from ..storage import get_storage, input_key, job_prefix
 from ..plans import get_user_plan
 from ..ledger import refund_job
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from ..workers import process_image_upscale, process_video_upscale
 
@@ -265,9 +266,22 @@ def create_jobs(
     sharpening: int,
     face_enhance_enabled: bool,
     output_format: str,
+    idempotency_key: Optional[str] = None,
 ) -> list[ProcessingJob]:
     """Validate, check plan limits and credits, store the uploads and queue one
-    job per file. All-or-nothing: if any file can't be accepted, nothing is kept."""
+    job per file. All-or-nothing: if any file can't be accepted, nothing is kept.
+
+    With an Idempotency-Key (signed-in users only), a repeat of the same request
+    returns the jobs it already created: nothing is stored, queued or charged twice."""
+    keys = [f"{idempotency_key}:{i}" for i in range(len(files))] if (user_id and idempotency_key) else None
+    if keys:
+        existing = {j.idempotency_key: j for j in db.query(ProcessingJob).filter(
+            ProcessingJob.user_id == user_id, ProcessingJob.idempotency_key.in_(keys)).all()}
+        if len(existing) == len(keys):
+            return [existing[k] for k in keys]
+        if existing:
+            raise _limit_error(409, "idempotency_conflict",
+                               "This Idempotency-Key was used for a different upload. Use a new key.")
     if face_enhance_enabled and not FACE_ENHANCE_AVAILABLE:
         # Not implemented by any processor yet: ignore the flag, never charge for it
         logger.info("face_enhance requested but not available; ignored and not charged")
@@ -307,6 +321,7 @@ def create_jobs(
             job = ProcessingJob(
                 id=job_id,
                 user_id=user_id,
+                idempotency_key=keys[len(jobs)] if keys else None,
                 access_token_hash=token_hash,
                 job_type=job_type,
                 status="pending",
@@ -326,13 +341,19 @@ def create_jobs(
             jobs.append(job)
             logger.info(f"Accepted {job_type}: {file.filename} ({size_mb:.2f}MB, {scale}x, {job.credits_reserved} credits)")
         db.commit()
-    except Exception:
+    except Exception as e:
         db.rollback()
         for stored_id in stored_ids:
             try:
                 storage.delete_prefix(job_prefix(stored_id))
             except Exception:
                 pass
+        if keys and isinstance(e, IntegrityError):
+            # A concurrent retry with the same key won the race: return its jobs
+            winners = {j.idempotency_key: j for j in db.query(ProcessingJob).filter(
+                ProcessingJob.user_id == user_id, ProcessingJob.idempotency_key.in_(keys)).all()}
+            if len(winners) == len(keys):
+                return [winners[k] for k in keys]
         raise
 
     for job in jobs:
@@ -367,6 +388,7 @@ async def create_job(
     sharpening: int = Form(0),  # 0-100 slider value
     face_enhance_enabled: bool = Form(False),
     output_format: str = Form("png"),  # png, jpg, webp for images; mp4, webm, mov for videos
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key", max_length=200),
     user_id: Optional[UUID] = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
@@ -376,6 +398,9 @@ async def create_job(
     Guests get an `access_token` in the response: keep it, and send it as the
     X-Job-Token header to read, download or cancel the job.
 
+    Signed-in clients may send an Idempotency-Key header. Repeating the request with
+    the same key returns the same job(s) without a second upload or charge.
+
     - Anonymous: HD image / 1080p video only
     - Signed in: limited by the plan (max resolution, concurrent jobs) and credits
 
@@ -384,7 +409,8 @@ async def create_job(
     """
     logger.info(f"Job creation: scale={scale}, denoise={denoise}, sharpening={sharpening}, user_id={user_id}")
     try:
-        return _created(create_jobs(db, user_id, [file], scale, denoise, sharpening, face_enhance_enabled, output_format)[0])
+        return _created(create_jobs(db, user_id, [file], scale, denoise, sharpening, face_enhance_enabled, output_format,
+                                    idempotency_key)[0])
     except HTTPException:
         raise
     except Exception as e:
@@ -401,6 +427,7 @@ async def create_batch(
     sharpening: int = Form(0),
     face_enhance_enabled: bool = Form(False),
     output_format: str = Form("png"),
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key", max_length=200),
     user_id: Optional[UUID] = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
@@ -415,7 +442,8 @@ async def create_batch(
         raise HTTPException(status_code=400, detail="At least one file is required")
     logger.info(f"Batch creation: {len(files)} file(s), scale={scale}, user_id={user_id}")
     try:
-        jobs = create_jobs(db, user_id, files, scale, denoise, sharpening, face_enhance_enabled, output_format)
+        jobs = create_jobs(db, user_id, files, scale, denoise, sharpening, face_enhance_enabled, output_format,
+                           idempotency_key)
     except HTTPException:
         raise
     except Exception as e:
