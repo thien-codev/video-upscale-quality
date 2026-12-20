@@ -196,6 +196,13 @@ class ProcessingJobResponse(BaseModel):
         return data
 
 
+class JobPage(BaseModel):
+    """One page of jobs. next_cursor is null on the last page."""
+
+    items: list[ProcessingJobResponse]
+    next_cursor: Optional[str] = None
+
+
 class JobCreatedResponse(ProcessingJobResponse):
     """Returned by job creation. `access_token` is set only for guest jobs: send it as
     X-Job-Token to read, download or cancel that job without an account (issue #18)."""
@@ -206,6 +213,21 @@ class JobCreatedResponse(ProcessingJobResponse):
 # ============================================================================
 # Billing & Credits Schemas
 # ============================================================================
+
+class TransactionItem(BaseModel):
+    id: str
+    type: str
+    amount: float
+    description: Optional[str] = None
+    created_at: str
+
+
+class TransactionPage(BaseModel):
+    """One page of credit transactions, newest first."""
+
+    items: list[TransactionItem]
+    next_cursor: Optional[str] = None
+
 
 class CreditWalletResponse(BaseModel):
     """Credit wallet response."""
