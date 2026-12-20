@@ -35,7 +35,9 @@ class Settings(BaseSettings):
     # JWT
     jwt_secret: str = "your-secret-key-change-in-production"
     jwt_algorithm: str = "HS256"
-    jwt_expiry_hours: int = 24
+    jwt_expiry_hours: int = 24  # legacy; access tokens now use jwt_access_minutes
+    jwt_access_minutes: int = 15  # short-lived access token
+    refresh_token_days: int = 30  # rotating refresh token, stored hashed
 
     # Google OAuth (set via environment only; never commit real values)
     google_client_id: Optional[str] = None

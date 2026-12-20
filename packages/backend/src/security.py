@@ -59,7 +59,7 @@ def create_access_token(user_id: UUID, expires_delta: Optional[timedelta] = None
         JWT token string
     """
     if expires_delta is None:
-        expires_delta = timedelta(hours=settings.jwt_expiry_hours)
+        expires_delta = timedelta(minutes=settings.jwt_access_minutes)
 
     expire = datetime.utcnow() + expires_delta
 

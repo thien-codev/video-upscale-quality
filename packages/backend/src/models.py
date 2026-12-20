@@ -56,6 +56,23 @@ class AuthToken(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class RefreshToken(Base):
+    """Rotating refresh token (issue #14). Only its SHA-256 is stored. Each refresh
+    marks the token used and issues one in the same family; reusing a used token
+    revokes the whole family (a stolen token cannot keep working)."""
+
+    __tablename__ = "refresh_tokens"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    family_id = Column(UUID(as_uuid=True), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class ProcessingJob(Base):
     """Processing job for upscaling/enhancement. Files live in job storage (local or S3) until retention_until."""
 

@@ -97,11 +97,22 @@ class AuthConfigResponse(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    """Authentication token response."""
+    """Authentication token response. `access_token` is short-lived; trade
+    `refresh_token` at POST /auth/refresh for a new pair (it rotates)."""
 
     access_token: str
     token_type: str = "bearer"
-    expires_in: int  # seconds
+    expires_in: int  # access token lifetime, seconds
+    refresh_token: Optional[str] = None
+    refresh_expires_in: Optional[int] = None  # seconds
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=20, max_length=1000)
+
+
+class LogoutRequest(BaseModel):
+    refresh_token: Optional[str] = Field(None, min_length=20, max_length=1000)
 
 
 class UserResponse(BaseModel):

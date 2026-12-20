@@ -17,6 +17,14 @@ from ..mailer import send_mail
 from ..models import AuthToken, User
 from ..schemas import ChangePasswordRequest, ForgotPasswordRequest, ResetPasswordRequest, VerifyEmailRequest
 from ..security import get_current_user, hash_password, verify_password
+from ..models import RefreshToken
+
+
+def revoke_all_refresh_tokens(db, user_id) -> None:
+    """Revoke every refresh token of the account (password change, reset, sign out everywhere)."""
+    db.query(RefreshToken).filter(
+        RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None)
+    ).update({RefreshToken.revoked_at: datetime.utcnow()}, synchronize_session=False)
 
 router = APIRouter(prefix="/auth")
 logger = logging.getLogger(__name__)
@@ -101,6 +109,7 @@ def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=400, detail={"code": "invalid_token", "message": "This link is invalid."})
     user.password_hash = hash_password(body.new_password)
+    revoke_all_refresh_tokens(db, user.id)  # a new password ends every other sign-in
     user.email_verified = True  # they proved they own the inbox
     db.commit()
     logger.info("password reset", extra={"user_id": str(user.id)})
@@ -125,6 +134,7 @@ def change_password(
     if verify_password(body.new_password, user.password_hash):
         raise HTTPException(status_code=400, detail={"code": "same_password", "message": "The new password must be different"})
     user.password_hash = hash_password(body.new_password)
+    revoke_all_refresh_tokens(db, user.id)  # a new password ends every other sign-in
     db.commit()
     logger.info("password changed", extra={"user_id": str(user.id)})
 
