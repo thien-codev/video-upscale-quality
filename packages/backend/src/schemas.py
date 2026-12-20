@@ -111,6 +111,12 @@ class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=20, max_length=1000)
 
 
+class DeleteAccountRequest(BaseModel):
+    """Password accounts confirm with their password; Google/Apple accounts send nothing."""
+
+    password: Optional[str] = Field(None, max_length=255)
+
+
 class LogoutRequest(BaseModel):
     refresh_token: Optional[str] = Field(None, min_length=20, max_length=1000)
 

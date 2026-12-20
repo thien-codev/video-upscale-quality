@@ -12,12 +12,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..api_models import EmailMessageResponse, MessageResponse
 from ..config import get_settings
 from ..db import get_db
 from ..mailer import send_mail
 from ..errors import ApiError
-from ..models import AuthToken, CreditTransaction, Device, Payment, ProcessingJob, User
+from ..models import AuthToken, CreditTransaction, Payment, ProcessingJob, User
 from ..schemas import DeleteAccountRequest, ChangePasswordRequest, ForgotPasswordRequest, ResetPasswordRequest, VerifyEmailRequest
 from ..security import get_current_user, hash_password, verify_password
 from ..models import RefreshToken
@@ -82,7 +81,7 @@ def send_verification_email(db: Session, user: User) -> None:
     )
 
 
-@router.post("/password/forgot", status_code=status.HTTP_202_ACCEPTED, response_model=MessageResponse)
+@router.post("/password/forgot", status_code=status.HTTP_202_ACCEPTED)
 def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
     """Email a reset link. Always answers the same way so it can't be used to
     find out which emails have accounts."""
@@ -104,7 +103,7 @@ def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
     return {"message": "If an account exists for that email, a reset link is on its way."}
 
 
-@router.post("/password/reset", response_model=MessageResponse)
+@router.post("/password/reset")
 def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
     """Set a new password with a reset token (single use, expiring)."""
     user = consume_token(db, body.token, PASSWORD_RESET)
@@ -142,7 +141,7 @@ def change_password(
     logger.info("password changed", extra={"user_id": str(user.id)})
 
 
-@router.post("/email/verify", response_model=EmailMessageResponse)
+@router.post("/email/verify")
 def verify_email(body: VerifyEmailRequest, db: Session = Depends(get_db)):
     user = consume_token(db, body.token, EMAIL_VERIFY)
     user.email_verified = True
@@ -150,7 +149,7 @@ def verify_email(body: VerifyEmailRequest, db: Session = Depends(get_db)):
     return {"message": "Your email address is confirmed.", "email": user.email}
 
 
-@router.post("/email/verify/resend", status_code=status.HTTP_202_ACCEPTED, response_model=MessageResponse)
+@router.post("/email/verify/resend", status_code=status.HTTP_202_ACCEPTED)
 def resend_verification(user_id: UUID = Depends(get_current_user), db: Session = Depends(get_db)):
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -206,7 +205,6 @@ def delete_account(
         db.delete(job)
     db.query(RefreshToken).filter(RefreshToken.user_id == user_id).delete(synchronize_session=False)
     db.query(AuthToken).filter(AuthToken.user_id == user_id).delete(synchronize_session=False)
-    db.query(Device).filter(Device.user_id == user_id).delete(synchronize_session=False)
     db.flush()
     db.expire(user)
     db.delete(user)
