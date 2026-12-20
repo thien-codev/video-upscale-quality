@@ -40,10 +40,10 @@ def test_admin_lists_users_and_jobs(app_client, db_session):
 
     r = app_client.get(f"{ADMIN}/users", headers=admin_headers)
     assert r.status_code == 200
-    emails = {u["email"] for u in r.json()["users"]}
+    emails = {u["email"] for u in r.json()["items"]}
     assert {"root@example.com", "bob@example.com"} <= emails
     assert app_client.get(f"{ADMIN}/users?q=bob", headers=admin_headers).json()["total"] == 1
-    assert app_client.get(f"{ADMIN}/jobs/failed", headers=admin_headers).json() == {"total": 0, "jobs": []}
+    assert app_client.get(f"{ADMIN}/jobs/failed", headers=admin_headers).json() == {"total": 0, "items": [], "next_cursor": None}
     assert app_client.get(f"{ADMIN}/stats", headers=admin_headers).json()["users"] == 2
 
 
