@@ -1,6 +1,6 @@
 import toast from 'react-hot-toast';
 
-export const API_URL = 'http://localhost:5001/api/v1';
+export const API_URL: string = (import.meta as any).env?.VITE_API_URL || 'http://localhost:5001/api/v1';
 
 export interface LoginResponse {
   access_token: string;

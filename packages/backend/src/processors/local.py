@@ -1,6 +1,7 @@
 """Local AI processor implementations wrapping existing scripts."""
 
 import subprocess
+import sys
 import time
 import os
 from pathlib import Path
@@ -94,7 +95,7 @@ class LocalImageUpscaler(ImageUpscaleProvider):
             output_fmt = getattr(config, 'output_format', output_path.suffix.lstrip('.'))
 
             cmd = [
-                "python",
+                sys.executable,
                 str(self.script_path),
                 str(input_path),
                 "-o", str(output_path),
@@ -299,9 +300,10 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
         output_4k: Optional[Path] = None,
         config: VideoUpscaleConfig = None,
         progress_callback: Optional[Callable[[int], None]] = None,
+        output_2k: Optional[Path] = None,
     ) -> Dict[str, Any]:
         """
-        Upscale a video using Real-ESRGAN MLX.
+        Upscale a video using Real-ESRGAN MLX (GPU) or FFmpeg Lanczos (CPU).
 
         Returns progress updates and final result.
         """
@@ -334,13 +336,17 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
 
             # Prepare command
             cmd = [
-                "python",
+                sys.executable,
                 str(self.script_path),
                 str(input_path),
             ]
 
             # Add output based on scale
-            if config.scale_factor == 2:
+            if self.use_cpu:
+                # CPU script: one output file at the target resolution for the scale
+                target = {2: output_1080p, 3: output_2k, 4: output_4k}.get(config.scale_factor)
+                cmd.extend(["--scale", str(config.scale_factor), "-o", str(target)])
+            elif config.scale_factor == 2:
                 # HD: 1080p output only
                 cmd.extend(["-o", str(output_1080p), "--no-4k"])
             elif config.scale_factor == 4:
@@ -390,7 +396,16 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
                 }
 
             # Verify output files
-            if config.scale_factor == 2:
+            if config.scale_factor == 3:
+                output_2k = Path(output_2k) if output_2k else None
+                if not output_2k or not output_2k.exists():
+                    return {
+                        'success': False,
+                        'error': '2K output file was not created',
+                        'output_1080p': None,
+                        'output_4k': None,
+                    }
+            elif config.scale_factor == 2:
                 if not output_1080p or not output_1080p.exists():
                     return {
                         'success': False,
@@ -417,7 +432,8 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
 
             return {
                 'success': True,
-                'output_1080p': str(output_1080p),
+                'output_1080p': str(output_1080p) if output_1080p and output_1080p.exists() else None,
+                'output_2k': str(output_2k) if output_2k and Path(output_2k).exists() else None,
                 'output_4k': str(output_4k) if output_4k and output_4k.exists() else None,
                 'input_resolution': None,  # Would need to probe video
                 'output_resolution': (1920, 1080),
@@ -451,7 +467,7 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
                 ProcessorCapabilities.UPSCALE,
                 ProcessorCapabilities.DENOISE,
             ],
-            supported_scales=[2, 4],  # 2x and 4x for videos
+            supported_scales=[2, 3, 4],
             supported_formats={
                 'input': ['mp4', 'mov', 'mkv', 'webm'],
                 'output': ['mp4', 'mov', 'webm'],

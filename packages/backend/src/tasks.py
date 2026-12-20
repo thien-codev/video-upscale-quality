@@ -16,7 +16,7 @@ from .models import ProcessingJob
 settings = get_settings()
 
 
-@celery_app.task(bind=True)
+@celery_app.task(bind=True, name="tasks.cleanup_expired_jobs")
 def cleanup_expired_jobs(self):
     """
     Delete files and database records for jobs past retention time.

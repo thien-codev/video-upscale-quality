@@ -2,6 +2,7 @@
 
 import logging
 import subprocess
+import sys
 import time
 from pathlib import Path
 from datetime import datetime
@@ -316,10 +317,10 @@ def process_video_upscale(self, job_id: str):
         )
 
         # For scale=3 (2K), use the 2K upscaler script
-        if scale == 3:
+        if scale == 3 and not upscaler.use_cpu:
             script_path = Path(settings.upscale_script_dir) / "video" / "upscale_video_2k.py"
             cmd = [
-                "python",
+                sys.executable,
                 str(script_path),
                 str(input_path),
                 "-o", str(output_2k),
@@ -369,13 +370,14 @@ def process_video_upscale(self, job_id: str):
                         'processing_time_seconds': processing_time,
                     }
         else:
-            # Use regular upscaler for scale=2 (1080p) and scale=4 (4K)
+            # Regular upscaler: scale=2 (1080p), scale=4 (4K), and scale=3 (2K) in CPU mode
             result = upscaler.upscale(
                 input_path=input_path,
                 output_1080p=output_1080p,
                 output_4k=output_4k,
                 config=config,
                 progress_callback=progress_callback,
+                output_2k=output_2k,
             )
 
         # Handle result

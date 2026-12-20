@@ -1,8 +1,32 @@
+# Full stack: postgres, redis, migrations, API, Celery worker, Celery beat, frontend.
+#   docker compose up --build
+# API: http://localhost:5001   Frontend: http://localhost:8080
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: packages/backend/Dockerfile
+  image: upscale-backend:latest
+  environment: &backend-env
+    DATABASE_URL: postgresql+psycopg://${DB_USER:-upscale}:${DB_PASSWORD:-password}@db:5432/${DB_NAME:-upscale}
+    DB_AUTO_CREATE: "false"
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/1
+    CELERY_RESULT_BACKEND_URL: redis://redis:6379/2
+    JWT_SECRET: ${JWT_SECRET:-dev-secret-key-change-in-production}
+    CORS_ORIGINS: '["http://localhost:8080","http://localhost:5173"]'
+    FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
+    UPSCALE_MODE: ${UPSCALE_MODE:-cpu}
+    TEMP_DIR: /data/jobs
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    LOG_FORMAT: ${LOG_FORMAT:-json}
+  volumes:
+    - jobs_data:/data/jobs
+  networks:
+    - upscale
+
 services:
-  # PostgreSQL Database
   db:
     image: postgres:15-alpine
-    container_name: upscale-db
     environment:
       POSTGRES_USER: ${DB_USER:-upscale}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-password}
@@ -10,102 +34,81 @@ services:
       POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-upscale}"]
-      interval: 10s
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
     networks:
       - upscale
 
-  # Redis Cache
   redis:
     image: redis:7-alpine
-    container_name: upscale-redis
-    ports:
-      - "6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
     networks:
       - upscale
 
-  # Backend API
-  api:
-    build:
-      context: ./packages/backend
-      dockerfile: Dockerfile
-    container_name: upscale-api
-    ports:
-      - "5001:5000"
-    environment:
-      NODE_ENV: development
-      PORT: 5000
-      DATABASE_URL: postgresql+psycopg://${DB_USER:-upscale}:${DB_PASSWORD:-password}@db:5432/${DB_NAME:-upscale}
-      REDIS_URL: redis://redis:6379/0
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-key-change-in-production}
-      CORS_ORIGIN: http://localhost:5173,http://localhost:5174,http://localhost:3000
-      LOG_LEVEL: debug
+  # Applies the Alembic migrations once, then exits
+  migrate:
+    <<: *backend
+    command: alembic upgrade head
     depends_on:
       db:
         condition: service_healthy
+
+  api:
+    <<: *backend
+    ports:
+      - "5001:5000"
+    command: uvicorn src.main:app --host 0.0.0.0 --port 5000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
-    volumes:
-      - ./packages/backend/src:/app/src
-    command: uvicorn src.main:app --host 0.0.0.0 --port 5000 --reload
+
+  worker:
+    <<: *backend
+    command: celery -A src.celery_app worker --loglevel=INFO --concurrency=${WORKER_CONCURRENCY:-2}
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  beat:
+    <<: *backend
+    command: celery -A src.celery_app beat --loglevel=INFO --schedule /tmp/celerybeat-schedule
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  frontend:
+    image: upscale-frontend:latest
+    build:
+      context: ./packages/frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:5001/api/v1}
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
     networks:
       - upscale
 
-  # Frontend Web App (disabled for backend-only testing)
-  # Uncomment after frontend setup is complete
-  # frontend:
-  #   build:
-  #     context: ./packages/frontend
-  #     dockerfile: Dockerfile
-  #     target: builder
-  #   container_name: upscale-frontend
-  #   ports:
-  #     - "5173:5173"
-  #   environment:
-  #     VITE_API_URL: http://localhost:5000/api
-  #     VITE_ENV: development
-  #   volumes:
-  #     - ./packages/frontend/src:/app/src
-  #     - ./packages/frontend/index.html:/app/index.html
-  #     - ./packages/frontend/vite.config.ts:/app/vite.config.ts
-  #     - frontend_node_modules:/app/node_modules
-  #   command: npm run dev
-  #   networks:
-  #     - upscale
-
-  # Python Upscale Worker (Optional - integrate with existing Python setup)
-  # worker:
-  #   build:
-  #     context: ./worker
-  #     dockerfile: Dockerfile
-  #   container_name: upscale-worker
-  #   environment:
-  #     DATABASE_URL: postgresql://${DB_USER:-upscale}:${DB_PASSWORD:-password}@db:5432/${DB_NAME:-upscale}
-  #     REDIS_URL: redis://redis:6379/0
-  #   depends_on:
-  #     - db
-  #     - redis
-  #   volumes:
-  #     - ./worker:/app
-  #   command: python worker.py
-  #   networks:
-  #     - upscale
-
 volumes:
   postgres_data:
-    driver: local
-  frontend_node_modules:
-    driver: local
+  jobs_data:
 
 networks:
   upscale:

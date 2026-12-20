@@ -27,9 +27,10 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json",
     )
 
-    # Initialize database
-    init_db()
-    logger.info("Database initialized")
+    # Initialize database (dev only; deployments run `alembic upgrade head`)
+    if settings.db_auto_create:
+        init_db()
+        logger.info("Database tables created (db_auto_create=true)")
 
     # Middleware: CORS
     app.add_middleware(

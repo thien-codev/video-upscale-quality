@@ -1,6 +1,7 @@
 """Application configuration."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Optional
 
 from pydantic_settings import BaseSettings
@@ -22,6 +23,9 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = "postgresql://upscale:password@localhost:5432/upscale"
+    # Dev convenience: create missing tables on startup. Deployments set this to
+    # false and run `alembic upgrade head` instead.
+    db_auto_create: bool = True
     database_pool_size: int = 10
     database_max_overflow: int = 20
 
@@ -53,7 +57,8 @@ class Settings(BaseSettings):
     file_retention_hours: int = 24  # Auto-delete files after 24 hours
 
     # Processing
-    upscale_script_dir: str = "../../scripts"  # Relative to packages/backend/src/
+    # Repo-level scripts/ folder (packages/backend/src/config.py -> repo root)
+    upscale_script_dir: str = str(Path(__file__).resolve().parents[3] / "scripts")
     max_concurrent_jobs: int = 5
     job_timeout_seconds: int = 3600  # 1 hour
 
