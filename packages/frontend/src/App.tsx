@@ -63,10 +63,21 @@ const consumeOAuthFragment = (): { error: string | null; signedIn: boolean } => 
 
 const oauthResult = consumeOAuthFragment();
 
+// Stripe Checkout returns to #billing=success&session_id=... or #billing=cancelled
+const consumeBillingFragment = (): string | null => {
+  const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const result = params.get('billing');
+  if (!result) return null;
+  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  return result;
+};
+
+const billingResult = consumeBillingFragment();
+
 function App() {
   const [authError] = useState<string | null>(oauthResult.error);
   const [state, setState] = useState<AppState>({
-    currentPage: oauthResult.error ? 'signin' : 'home',
+    currentPage: oauthResult.error ? 'signin' : billingResult ? 'pricing' : 'home',
     isAuthenticated: !!localStorage.getItem('token'),
     user: null,
     currentJob: null,
@@ -258,7 +269,7 @@ function App() {
       case 'signin':
         return <SignIn onNavigate={navigate} onLogin={handleLogin} initialError={authError} />;
       case 'pricing':
-        return <Pricing onNavigate={navigate} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} />;
+        return <Pricing onNavigate={navigate} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} billingResult={billingResult} />;
       case 'examples':
         return <Examples onNavigate={navigate} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} />;
       case 'admin':

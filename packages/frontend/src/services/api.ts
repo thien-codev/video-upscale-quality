@@ -95,6 +95,7 @@ const errorMessage = async (response: Response, fallback: string): Promise<strin
   try {
     const body = await response.json();
     if (typeof body.detail === 'string') return body.detail;
+    if (body.detail && typeof body.detail.message === 'string') return body.detail.message;
     if (Array.isArray(body.detail) && body.detail.length > 0) {
       return body.detail
         .map((d: { msg?: string }) => (d.msg || '').replace(/^Value error, /, ''))
@@ -287,6 +288,53 @@ export const jobsAPI = {
     await handleResponse(response);
     if (!response.ok) throw new Error('Failed to fetch user profile');
     return response.json();
+  },
+};
+
+// Billing API
+export interface Plan {
+  id: string;
+  name: string;
+  monthly_price: number;
+  annual_price: number;
+  monthly_credits: number;
+  max_image_resolution: string;
+  max_video_resolution: string;
+  concurrent_jobs: number;
+  batch_size_limit: number;
+}
+
+export interface CreditPack {
+  id: string;
+  credits: number;
+  price: number;
+}
+
+export const billingAPI = {
+  plans: async (): Promise<{ plans: Plan[]; credit_packs: CreditPack[]; checkout_enabled: boolean }> => {
+    const response = await fetch(`${API_URL}/billing/plans`);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not load plans'));
+    return response.json();
+  },
+
+  subscription: async (): Promise<{ plan: string; status: string; billing_cycle: string | null; current_period_end: string | null }> => {
+    const response = await fetch(`${API_URL}/billing/subscription`, { headers: getHeaders() });
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not load subscription'));
+    return response.json();
+  },
+
+  // Returns the Stripe Checkout URL; the caller redirects the browser there
+  checkout: async (body: { kind: 'subscription'; plan: string; billing_cycle: 'monthly' | 'annual' } | { kind: 'credits'; pack: string }): Promise<string> => {
+    const response = await fetch(`${API_URL}/billing/checkout`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(body),
+    });
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not start checkout'));
+    const data = await response.json();
+    return data.checkout_url;
   },
 };
 

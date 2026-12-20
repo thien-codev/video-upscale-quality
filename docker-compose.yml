@@ -29,6 +29,10 @@ x-backend: &backend
     TEMP_DIR: /data/jobs
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     LOG_FORMAT: ${LOG_FORMAT:-json}
+    ADMIN_EMAILS: ${ADMIN_EMAILS:-[]}
+    # Payments (Stripe test or live keys; checkout returns 503 until set)
+    STRIPE_API_KEY: ${STRIPE_API_KEY:-}
+    STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
   volumes:
     - jobs_data:/data/jobs
   networks:

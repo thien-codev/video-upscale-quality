@@ -37,6 +37,16 @@ def create_app() -> FastAPI:
         init_db()
         logger.info("Database tables created (db_auto_create=true)")
 
+    # Pricing plans are seeded (idempotently) so limits and billing have rows to use
+    try:
+        from .db import SessionLocal
+        from .plans import seed_plans
+
+        with SessionLocal() as db:
+            seed_plans(db)
+    except Exception as e:  # e.g. tables not migrated yet
+        logger.warning(f"Could not seed pricing plans: {e}")
+
     # Middleware: CORS
     app.add_middleware(
         CORSMiddleware,
@@ -83,11 +93,12 @@ def create_app() -> FastAPI:
         return {"status": "ok", "version": settings.app_version}
 
     # Import and include routers
-    from .routes import auth, jobs, admin
+    from .routes import auth, jobs, admin, billing
 
     app.include_router(auth.router, prefix="/api/v1", tags=["auth"])
     app.include_router(jobs.router, prefix="/api/v1", tags=["jobs"])
     app.include_router(admin.router, prefix="/api/v1", tags=["admin"])
+    app.include_router(billing.router, prefix="/api/v1", tags=["billing"])
     # Google OAuth redirect target: /auth/google/callback (outside /api/v1)
     app.include_router(auth.google_router)
 
