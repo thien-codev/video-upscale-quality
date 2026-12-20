@@ -15,7 +15,7 @@ from ..models import ProcessingJob, CreditWallet, CreditTransaction
 from ..schemas import ProcessingJobResponse
 from ..config import get_settings
 from ..utils import get_supported_scales as get_scales_for_type, get_target_resolution, get_resolution_suffix
-from ..credits import calculate_job_credits, format_credits_breakdown
+from ..credits import FACE_ENHANCE_AVAILABLE, calculate_job_credits, format_credits_breakdown
 from ..storage import get_storage, input_key, job_prefix
 from ..plans import get_user_plan
 from sqlalchemy.orm import Session
@@ -216,6 +216,10 @@ def create_jobs(
 ) -> list[ProcessingJob]:
     """Validate, check plan limits and credits, store the uploads and queue one
     job per file. All-or-nothing: if any file can't be accepted, nothing is kept."""
+    if face_enhance_enabled and not FACE_ENHANCE_AVAILABLE:
+        # Not implemented by any processor yet: ignore the flag, never charge for it
+        logger.info("face_enhance requested but not available; ignored and not charged")
+        face_enhance_enabled = False
     types = [_file_type(f.filename) for f in files]
     for file_type, _ in types:
         _validate_scale(file_type, scale)

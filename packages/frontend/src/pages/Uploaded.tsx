@@ -1,3 +1,4 @@
+import { FACE_ENHANCE_AVAILABLE } from '../features';
 import React, { useRef, useState, useEffect } from 'react';
 import { Header, Button, Thumbnail } from '../components';
 import { theme } from '../theme';
@@ -85,7 +86,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
           selectedFile.mediaType === 'Video' ? 'video' : 'image',
           settings.denoise,
           settings.sharpening,
-          settings.faceEnhance
+          FACE_ENHANCE_AVAILABLE && settings.faceEnhance
         );
         setEstimatedCredits(data.credits_required);
       } catch (error) {
@@ -373,7 +374,8 @@ export const Uploaded: React.FC<UploadedProps> = ({
             />
           </div>
 
-          {/* Face Enhancement */}
+          {/* Face Enhancement: hidden until a processor implements it (issue #9) */}
+          {FACE_ENHANCE_AVAILABLE && (
           <button
             onClick={() => onSettingsChange({ faceEnhance: !settings.faceEnhance })}
             style={{
@@ -397,6 +399,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
               {settings.faceEnhance ? 'On' : 'Off'}
             </span>
           </button>
+          )}
 
           {/* Output Format */}
           <div>

@@ -90,7 +90,7 @@ function App() {
       scale: '4x',
       denoise: 40,
       sharpening: 30,
-      faceEnhance: true,
+      faceEnhance: false, // hidden and not charged until implemented (issue #9)
       format: 'PNG',
     },
   });

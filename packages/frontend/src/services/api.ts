@@ -1,4 +1,5 @@
 import toast from 'react-hot-toast';
+import { FACE_ENHANCE_AVAILABLE } from '../features';
 
 export const API_URL: string = (import.meta as any).env?.VITE_API_URL || 'http://localhost:5001/api/v1';
 
@@ -171,7 +172,7 @@ export const jobsAPI = {
     formData.append('scale', scaleValue);
     formData.append('denoise', denoise.toString());
     formData.append('sharpening', sharpening.toString());
-    formData.append('face_enhance_enabled', faceEnhance ? 'true' : 'false');
+    if (FACE_ENHANCE_AVAILABLE && faceEnhance) formData.append('face_enhance_enabled', 'true');
     formData.append('output_format', format.toLowerCase());
 
     // Build headers - include auth if available, but don't fail if not
@@ -203,7 +204,7 @@ export const jobsAPI = {
     formData.append('scale', scale.replace('x', ''));
     formData.append('denoise', denoise.toString());
     formData.append('sharpening', sharpening.toString());
-    formData.append('face_enhance_enabled', faceEnhance ? 'true' : 'false');
+    if (FACE_ENHANCE_AVAILABLE && faceEnhance) formData.append('face_enhance_enabled', 'true');
     formData.append('output_format', format.toLowerCase());
 
     const token = getToken();
@@ -300,7 +301,7 @@ export const jobsAPI = {
     formData.append('file_type', fileType);
     formData.append('denoise', denoise.toString());
     formData.append('sharpening', sharpening.toString());
-    formData.append('face_enhance', faceEnhance.toString());
+    if (FACE_ENHANCE_AVAILABLE && faceEnhance) formData.append('face_enhance', 'true');
 
     const response = await fetch(`${API_URL}/jobs/credits/estimate`, {
       method: 'POST',
