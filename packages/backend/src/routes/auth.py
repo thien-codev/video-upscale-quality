@@ -1,11 +1,13 @@
 """Authentication routes: username/password and Google sign-in."""
 
+import hashlib
 import logging
 import secrets
 import time
+from datetime import datetime, timedelta
 from typing import Optional
 from urllib.parse import urlencode
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -18,13 +20,15 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import get_db
 from ..errors import ApiError
-from ..models import User, CreditWallet, CreditTransaction
+from ..models import User, CreditWallet, CreditTransaction, RefreshToken
 from ..schemas import (
     AuthConfigResponse,
     UserRegisterRequest,
     UserLoginRequest,
     TokenResponse,
     UserResponse,
+    RefreshRequest,
+    LogoutRequest,
 )
 from ..security import hash_password, verify_password, create_access_token, get_current_user, is_admin_user
 
@@ -43,13 +47,44 @@ GOOGLE_ISSUERS = {"https://accounts.google.com", "accounts.google.com"}
 OAUTH_STATE_COOKIE = "google_oauth_state"
 
 
-def _token_response(user: User) -> TokenResponse:
+def _token_response(db: Session, user: User, family_id: Optional[UUID] = None) -> TokenResponse:
+    """A new access + refresh token pair. A refresh token starts a new family unless
+    one is given (rotation keeps the family)."""
     settings = get_settings()
+    refresh, _ = issue_refresh_token(db, user.id, family_id)
+    db.commit()
     return TokenResponse(
         access_token=create_access_token(user.id),
         token_type="bearer",
-        expires_in=settings.jwt_expiry_hours * 3600,
+        expires_in=settings.jwt_access_minutes * 60,
+        refresh_token=refresh,
+        refresh_expires_in=settings.refresh_token_days * 86400,
     )
+
+
+def _hash_refresh(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def issue_refresh_token(db: Session, user_id: UUID, family_id: Optional[UUID] = None) -> tuple[str, RefreshToken]:
+    """Create a refresh token row (only its hash is stored). The caller commits."""
+    settings = get_settings()
+    token = secrets.token_urlsafe(32)
+    row = RefreshToken(
+        user_id=user_id,
+        family_id=family_id or uuid4(),
+        token_hash=_hash_refresh(token),
+        expires_at=datetime.utcnow() + timedelta(days=settings.refresh_token_days),
+    )
+    db.add(row)
+    db.flush()
+    return token, row
+
+
+def _revoke_family(db: Session, family_id: UUID) -> None:
+    db.query(RefreshToken).filter(
+        RefreshToken.family_id == family_id, RefreshToken.revoked_at.is_(None)
+    ).update({RefreshToken.revoked_at: datetime.utcnow()}, synchronize_session=False)
 
 
 def _grant_welcome_credits(db: Session, user: User) -> None:
@@ -113,7 +148,7 @@ def register(request: UserRegisterRequest, db: Session = Depends(get_db)):
     except Exception:
         logger.exception("Could not send the verification email")
 
-    return _token_response(user)
+    return _token_response(db, user)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -133,7 +168,7 @@ def login(request: UserLoginRequest, db: Session = Depends(get_db)):
     if not user.is_active:
         raise ApiError(403, "account_disabled", "User account is disabled")
 
-    return _token_response(user)
+    return _token_response(db, user)
 
 
 @router.get("/me", response_model=UserResponse)
@@ -155,15 +190,55 @@ def get_current_user_profile(
     return profile
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(user_id: UUID = Depends(get_current_user)):
-    """
-    Logout user.
+@router.post("/refresh", response_model=TokenResponse)
+def refresh_tokens(body: RefreshRequest, db: Session = Depends(get_db)):
+    """Exchange a refresh token for a new access + refresh pair. The old refresh
+    token stops working at once. Reusing an old one revokes its whole family
+    (every device that got it must sign in again)."""
+    row = db.query(RefreshToken).filter(RefreshToken.token_hash == _hash_refresh(body.refresh_token)).first()
+    if row is None:
+        raise ApiError(401, "invalid_refresh_token", "This sign-in has ended. Please sign in again.")
+    if row.used_at is not None or row.revoked_at is not None:
+        _revoke_family(db, row.family_id)
+        db.commit()
+        logger.warning("refresh token reuse detected; family revoked", extra={"user_id": str(row.user_id)})
+        raise ApiError(401, "refresh_token_reused", "This sign-in has ended. Please sign in again.")
+    if row.expires_at < datetime.utcnow():
+        raise ApiError(401, "refresh_token_expired", "This sign-in has expired. Please sign in again.")
 
-    JWT tokens are stateless; this endpoint is mainly for frontend cleanup.
-    """
-    # TODO: Implement token blacklist in Redis for immediate logout
-    pass
+    # Claim the token atomically so two concurrent refreshes cannot both succeed
+    claimed = db.query(RefreshToken).filter(
+        RefreshToken.id == row.id, RefreshToken.used_at.is_(None), RefreshToken.revoked_at.is_(None)
+    ).update({RefreshToken.used_at: datetime.utcnow()}, synchronize_session=False)
+    if not claimed:
+        db.rollback()
+        raise ApiError(401, "refresh_token_reused", "This sign-in has ended. Please sign in again.")
+
+    user = db.query(User).filter(User.id == row.user_id).first()
+    if user is None or not user.is_active:
+        db.commit()
+        raise ApiError(401, "invalid_refresh_token", "This sign-in has ended. Please sign in again.")
+    return _token_response(db, user, family_id=row.family_id)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(body: LogoutRequest, db: Session = Depends(get_db)):
+    """Sign out this device: its refresh token (and every token rotated from it) stops
+    working. Idempotent: an unknown or missing token still returns 204."""
+    if body.refresh_token:
+        row = db.query(RefreshToken).filter(RefreshToken.token_hash == _hash_refresh(body.refresh_token)).first()
+        if row is not None:
+            _revoke_family(db, row.family_id)
+            db.commit()
+
+
+@router.post("/logout/all", status_code=status.HTTP_204_NO_CONTENT)
+def logout_all(user_id: UUID = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Sign out every device: revoke all refresh tokens of the account."""
+    db.query(RefreshToken).filter(
+        RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None)
+    ).update({RefreshToken.revoked_at: datetime.utcnow()}, synchronize_session=False)
+    db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -347,5 +422,6 @@ def google_callback(
     if not user.is_active:
         return _frontend_redirect({"auth_error": "User account is disabled"})
 
-    token = _token_response(user)
-    return _frontend_redirect({"access_token": token.access_token, "expires_in": token.expires_in})
+    token = _token_response(db, user)
+    return _frontend_redirect({"access_token": token.access_token, "expires_in": token.expires_in,
+                               "refresh_token": token.refresh_token})
