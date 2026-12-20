@@ -21,6 +21,7 @@ alembic>=1.13.0
 # Background Jobs
 celery>=5.3.4
 redis>=5.0.1
+packaging>=23.0  # needed by kombu's redis transport
 
 # Image Processing (the CPU scripts use Pillow + FFmpeg only; the Apple GPU
 # path needs realesrgan_mlx, installed separately on macOS)
