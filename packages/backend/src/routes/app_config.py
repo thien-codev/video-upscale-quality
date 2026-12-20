@@ -6,6 +6,7 @@ from typing import Optional
 
 from ..config import get_settings
 from ..credits import FACE_ENHANCE_AVAILABLE
+from ..processors.local import USE_CPU_MODE
 
 router = APIRouter(prefix="/app")
 
@@ -19,6 +20,10 @@ class AppFeatures(BaseModel):
     push_notifications: bool
     face_enhance: bool
     resumable_upload: bool
+
+
+class AppProcessing(BaseModel):
+    upscale_mode: str  # "cpu" or "gpu"; set by the server's UPSCALE_MODE, not by clients
 
 
 class AppLimits(BaseModel):
@@ -35,6 +40,7 @@ class AppConfigResponse(BaseModel):
     android_store_url: Optional[str] = None
     features: AppFeatures
     limits: AppLimits
+    processing: AppProcessing
 
 
 @router.get("/config", response_model=AppConfigResponse)
@@ -63,4 +69,5 @@ def app_config():
             guest_jobs_per_day=s.guest_jobs_per_day,
             file_retention_hours=s.file_retention_hours,
         ),
+        processing=AppProcessing(upscale_mode="cpu" if USE_CPU_MODE else "gpu"),
     )
