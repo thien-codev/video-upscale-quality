@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import CreditTransaction, CreditWallet, ProcessingJob, User
 from ..api_models import (AdminJobsResponse, AdminStats, AdminUsersResponse, CreditAdjustmentResponse)
+from ..pagination import paginate, DEFAULT_LIMIT, MAX_LIMIT
 from ..security import get_current_user, is_admin_user
 
 router = APIRouter(prefix="/admin")
@@ -58,17 +59,18 @@ def admin_stats(admin: User = Depends(require_admin), db: Session = Depends(get_
 @router.get("/users", response_model=AdminUsersResponse)
 def admin_list_users(
     q: Optional[str] = Query(None, description="Filter by email or username"),
-    limit: int = Query(50, le=200),
-    offset: int = 0,
+    limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+    cursor: Optional[str] = None,
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
+    """Users, newest first, one page at a time: pass next_cursor back as `cursor`."""
     query = db.query(User)
     if q:
         like = f"%{q.lower()}%"
         query = query.filter(or_(func.lower(User.email).like(like), func.lower(User.username).like(like)))
     total = query.count()
-    users = query.order_by(User.created_at.desc()).limit(limit).offset(offset).all()
+    users, next_cursor = paginate(query, User, cursor, limit)
 
     ids = [u.id for u in users]
     wallets = {w.user_id: w for w in db.query(CreditWallet).filter(CreditWallet.user_id.in_(ids)).all()} if ids else {}
@@ -79,7 +81,8 @@ def admin_list_users(
 
     return {
         "total": total,
-        "users": [
+        "next_cursor": next_cursor,
+        "items": [
             {
                 "id": str(u.id),
                 "email": u.email,
@@ -100,24 +103,33 @@ def admin_list_users(
 def admin_list_jobs(
     status_filter: Optional[str] = Query(None, alias="status"),
     user_id: Optional[UUID] = None,
-    limit: int = Query(50, le=200),
-    offset: int = 0,
+    limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+    cursor: Optional[str] = None,
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    query = db.query(ProcessingJob, User.email).outerjoin(User, User.id == ProcessingJob.user_id)
+    """Jobs, newest first, one page at a time: pass next_cursor back as `cursor`."""
+    query = db.query(ProcessingJob)
     if status_filter:
         query = query.filter(ProcessingJob.status == status_filter)
     if user_id:
         query = query.filter(ProcessingJob.user_id == user_id)
     total = query.count()
-    rows = query.order_by(ProcessingJob.created_at.desc()).limit(limit).offset(offset).all()
-    return {"total": total, "jobs": [_job_row(job, email) for job, email in rows]}
+    jobs, next_cursor = paginate(query, ProcessingJob, cursor, limit)
+    user_ids = {j.user_id for j in jobs if j.user_id}
+    emails = dict(db.query(User.id, User.email).filter(User.id.in_(user_ids)).all()) if user_ids else {}
+    return {"total": total, "next_cursor": next_cursor,
+            "items": [_job_row(j, emails.get(j.user_id)) for j in jobs]}
 
 
 @router.get("/jobs/failed", response_model=AdminJobsResponse)
-def admin_failed_jobs(limit: int = Query(50, le=200), admin: User = Depends(require_admin), db: Session = Depends(get_db)):
-    return admin_list_jobs(status_filter="failed", user_id=None, limit=limit, offset=0, admin=admin, db=db)
+def admin_failed_jobs(
+    limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+    cursor: Optional[str] = None,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    return admin_list_jobs(status_filter="failed", user_id=None, limit=limit, cursor=cursor, admin=admin, db=db)
 
 
 class CreditAdjustment(BaseModel):

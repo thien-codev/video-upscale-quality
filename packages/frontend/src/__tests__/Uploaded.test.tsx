@@ -1,6 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import React from 'react';
+import { describe, it, expect } from 'vitest';
 
 /**
  * Uploaded Component Tests
@@ -10,7 +8,7 @@ import React from 'react';
 describe('Uploaded Component - Scale Selection', () => {
   describe('Image file type scale options', () => {
     it('should show 2x, 4x, 8x options for images', () => {
-      const fileType = 'image';
+      const fileType: string = 'image';
       const scaleOptions = fileType === 'Video' ? ['2x', '3x', '4x'] : ['2x', '4x', '8x'];
 
       expect(scaleOptions).toContain('2x');
@@ -20,7 +18,7 @@ describe('Uploaded Component - Scale Selection', () => {
     });
 
     it('should not show 3x for images', () => {
-      const fileType = 'image';
+      const fileType: string = 'image';
       const scaleOptions = fileType === 'Video' ? ['2x', '3x', '4x'] : ['2x', '4x', '8x'];
 
       expect(scaleOptions).not.toContain('3x');
@@ -29,7 +27,7 @@ describe('Uploaded Component - Scale Selection', () => {
 
   describe('Video file type scale options', () => {
     it('should show 2x, 3x, 4x options for videos', () => {
-      const fileType = 'Video';
+      const fileType: string = 'Video';
       const scaleOptions = fileType === 'Video' ? ['2x', '3x', '4x'] : ['2x', '4x', '8x'];
 
       expect(scaleOptions).toContain('2x');
@@ -38,7 +36,7 @@ describe('Uploaded Component - Scale Selection', () => {
     });
 
     it('should not show 8x for videos', () => {
-      const fileType = 'Video';
+      const fileType: string = 'Video';
       const scaleOptions = fileType === 'Video' ? ['2x', '3x', '4x'] : ['2x', '4x', '8x'];
 
       expect(scaleOptions).not.toContain('8x');

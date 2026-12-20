@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Header, Button } from '../components';
+import { Header } from '../components';
 import { theme } from '../theme';
 
 interface HomeProps {
@@ -18,12 +18,6 @@ export const Home: React.FC<HomeProps> = ({ onNavigate, onUpload, isAuthenticate
     onUpload(file);
   };
 
-  const triggerFileInput = () => {
-    const input = fileInputRef.current || document.getElementById('file-input') as HTMLInputElement;
-    if (input) {
-      input.click();
-    }
-  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>

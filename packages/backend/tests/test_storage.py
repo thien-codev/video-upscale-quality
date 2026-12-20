@@ -32,7 +32,7 @@ def _roundtrip(storage):
 
 
 def test_keys_are_per_job_and_safe():
-    assert input_key("abc", "../../etc/passwd") == "jobs/abc/input/passwd"
+    assert input_key("abc", "../../etc/passwd") == "jobs/abc/input/source"
     assert safe_filename("a/b\\c?.png") == "c_.png" or "/" not in safe_filename("a/b\\c?.png")
     # same filename in two jobs never collides
     assert input_key("j1", "x.png") != input_key("j2", "x.png")
@@ -80,7 +80,7 @@ def test_upload_process_download_with_local_backend(app_client, auth_headers, qu
     assert r.status_code == 200, r.text
     job_id = r.json()["id"]
     job = db_session.get(ProcessingJob, __import__("uuid").UUID(job_id))
-    assert job.input_file_path == f"jobs/{job_id}/input/same.png"
+    assert job.input_file_path == f"jobs/{job_id}/input/source.png"
 
     assert run_job(job_id)["status"] == "success"
     db_session.expire_all()

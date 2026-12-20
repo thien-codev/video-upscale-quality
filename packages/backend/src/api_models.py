@@ -118,8 +118,9 @@ class AdminUserRow(BaseModel):
 
 
 class AdminUsersResponse(BaseModel):
-    total: int
-    users: list[AdminUserRow]
+    total: int  # all rows matching the filter
+    items: list[AdminUserRow]
+    next_cursor: Optional[str] = None  # null on the last page
 
 
 class AdminJobRow(BaseModel):
@@ -139,8 +140,9 @@ class AdminJobRow(BaseModel):
 
 
 class AdminJobsResponse(BaseModel):
-    total: int
-    jobs: list[AdminJobRow]
+    total: int  # all rows matching the filters
+    items: list[AdminJobRow]
+    next_cursor: Optional[str] = None  # null on the last page
 
 
 class CreditAdjustmentResponse(BaseModel):

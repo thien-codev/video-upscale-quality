@@ -47,7 +47,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [creditsBalance, setCreditsBalance] = useState<number>(0);
   const [estimatedCredits, setEstimatedCredits] = useState<number>(0);
-  const [isLoadingCredits, setIsLoadingCredits] = useState(false);
+  const [, setIsLoadingCredits] = useState(false);
 
   // Fetch user's credit balance
   useEffect(() => {

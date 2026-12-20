@@ -205,11 +205,12 @@ def check_plan_limits(db: Session, user_id: Optional[UUID], file_types: list[str
         )
 
 
-def _job_settings(scale: int, denoise: int, sharpening: int, output_format: str) -> dict:
+def _job_settings(scale: int, denoise: int, sharpening: int, output_format: str, file_type: str) -> dict:
     # Denoise slider (0-100) -> strength (1.0 keeps detail, 0.0 max denoise)
     return {
         "scale": scale,
-        "target_resolution": {2: "1280x720", 3: "2560x1440", 4: "2560x1440"}.get(scale, "2560x1440"),
+        # One source of truth per file type (utils.get_target_resolution), e.g. video 4K = 3840x2160
+        "target_resolution": get_target_resolution(scale, file_type),
         "denoise_strength": 1.0 - (denoise / 100.0),
         "sharpening": sharpening,
         "output_format": output_format.lower(),
@@ -297,7 +298,6 @@ def create_jobs(
 
     storage = get_storage()
     retention_until = datetime.utcnow() + timedelta(hours=settings.file_retention_hours)
-    config = _job_settings(scale, denoise, sharpening, output_format)
     jobs: list[ProcessingJob] = []
     stored_ids: list[UUID] = []  # every upload written to storage, for cleanup on failure
     try:
@@ -339,7 +339,8 @@ def create_jobs(
                 input_filename=file.filename,
                 input_file_type=file_type,
                 input_file_path=key,
-                config={**config, "output_format": _output_format_for(file_type, output_format, file.filename)},
+                config=_job_settings(scale, denoise, sharpening,
+                                     _output_format_for(file_type, output_format, file.filename), file_type),
                 selected_enhancements={"denoise": denoise > 0, "face_enhance": face_enhance_enabled},
                 credits_reserved=credits if user_id else 0.0,
                 retention_until=retention_until,
@@ -465,29 +466,6 @@ async def create_batch(
     return {"count": len(jobs), "jobs": [_created(j) for j in jobs]}
 
 
-@router.post("/debug-create", response_model=ProcessingJobResponse, include_in_schema=False)
-async def debug_create_job(db: Session = Depends(get_db)):
-    """Debug endpoint to test job creation."""
-    from src.models import User
-    user = db.query(User).filter(User.email == "test@example.com").first()
-
-    job = ProcessingJob(
-        user_id=user.id if user else None,
-        job_type="image_upscale",
-        status="pending",
-        input_filename="debug.jpg",
-        input_file_type="image",
-        input_file_path="/tmp/test.jpg",
-        config={"scale": 4, "output_format": "png"},
-        credits_reserved=18.0,
-        retention_until=datetime.utcnow() + timedelta(hours=24),
-    )
-    db.add(job)
-    db.commit()
-    db.refresh(job)
-    return job
-
-
 @router.get("/{job_id}", response_model=ProcessingJobResponse)
 async def get_job_status(
     job_id: UUID,
@@ -513,6 +491,23 @@ async def list_jobs(
     return {"items": [ProcessingJobResponse.from_job(j) for j in items], "next_cursor": next_cursor}
 
 
+def _stop_active_job(db: Session, job: ProcessingJob, reason: str) -> bool:
+    """Atomically move an active job to cancelled and refund its reserved credits once.
+    Returns False if the job was no longer active. The caller commits."""
+    changed = db.query(ProcessingJob).filter(
+        ProcessingJob.id == job.id, ProcessingJob.status.in_(ACTIVE_STATUSES)
+    ).update({
+        ProcessingJob.status: "cancelled",
+        ProcessingJob.completed_at: datetime.utcnow(),
+        ProcessingJob.estimated_remaining_seconds: None,
+    }, synchronize_session=False)
+    if not changed:
+        return False
+    db.refresh(job)
+    refund_job(db, job, reason)
+    return True
+
+
 @router.post("/{job_id}/cancel", status_code=204)
 async def cancel_job(
     job_id: UUID,
@@ -528,25 +523,16 @@ async def cancel_job(
     job = load_job_for(db, job_id, user_id, token)
 
     # Atomic: only one of cancel / completion / failure can move the job out of an active state
-    changed = db.query(ProcessingJob).filter(
-        ProcessingJob.id == job_id, ProcessingJob.status.in_(ACTIVE_STATUSES)
-    ).update({
-        ProcessingJob.status: "cancelled",
-        ProcessingJob.completed_at: datetime.utcnow(),
-        ProcessingJob.estimated_remaining_seconds: None,
-    }, synchronize_session=False)
-    if not changed:
+    if not _stop_active_job(db, job, "job cancelled"):
         db.rollback()
         db.refresh(job)
         if job.status == "cancelled":
             return  # already cancelled: nothing more to do, no second refund
         raise ApiError(409, "job_not_cancellable", "Cannot cancel completed or failed jobs", status=job.status)
 
-    db.refresh(job)
-    refunded = refund_job(db, job, "job cancelled")
     db.commit()
     _revoke_task(job.id)
-    logger.info(f"Job {job_id} cancelled by user {user_id}; refunded={refunded}")
+    logger.info(f"Job {job_id} cancelled by user {user_id}")
 
 
 @router.delete("/{job_id}", status_code=204)
@@ -556,8 +542,10 @@ async def delete_job(
     token: Optional[str] = Depends(get_job_token),
     db: Session = Depends(get_db),
 ):
-    """Delete a job and its files."""
+    """Delete a job and its files. A job that has not finished is cancelled first and its
+    reserved credits are refunded (once, with a 'refund' ledger row)."""
     job = load_job_for(db, job_id, user_id, token)
+    was_active = _stop_active_job(db, job, "job deleted before it finished")
 
     # Delete files
     try:
@@ -569,6 +557,8 @@ async def delete_job(
     db.query(CreditTransaction).filter(CreditTransaction.job_id == job.id).update({CreditTransaction.job_id: None})
     db.delete(job)
     db.commit()
+    if was_active:
+        _revoke_task(job_id)
 
 
 @router.delete("", status_code=200, response_model=DeleteJobsResponse)
@@ -580,8 +570,11 @@ async def delete_all_jobs(
     jobs = db.query(ProcessingJob).filter(ProcessingJob.user_id == user_id).all()
 
     deleted_count = 0
+    revoked: list[UUID] = []
     for job in jobs:
         try:
+            if _stop_active_job(db, job, "job deleted before it finished"):
+                revoked.append(job.id)
             delete_job_files(job)
             db.query(CreditTransaction).filter(CreditTransaction.job_id == job.id).update({CreditTransaction.job_id: None})
             db.delete(job)
@@ -591,6 +584,8 @@ async def delete_all_jobs(
             continue
 
     db.commit()
+    for jid in revoked:
+        _revoke_task(jid)
     return {"deleted_count": deleted_count, "message": f"Deleted {deleted_count} job(s)"}
 
 

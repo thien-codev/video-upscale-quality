@@ -503,8 +503,8 @@ const adminGet = async <T,>(path: string): Promise<T> => {
 
 export const adminAPI = {
   stats: () => adminGet<{ users: number; jobs_by_status: Record<string, number>; credits_outstanding: number }>('/stats'),
-  users: (q = '') => adminGet<{ total: number; users: AdminUser[] }>(`/users${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-  jobs: (status = '') => adminGet<{ total: number; jobs: AdminJob[] }>(`/jobs${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  users: (q = '', cursor = '') => adminGet<{ total: number; items: AdminUser[]; next_cursor: string | null }>(`/users?limit=50${q ? `&q=${encodeURIComponent(q)}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
+  jobs: (status = '', cursor = '') => adminGet<{ total: number; items: AdminJob[]; next_cursor: string | null }>(`/jobs?limit=50${status ? `&status=${encodeURIComponent(status)}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
   adjustCredits: async (userId: string, amount: number, reason: string) => {
     const response = await fetch(`${API_URL}/admin/users/${userId}/credits`, {
       method: 'POST',
