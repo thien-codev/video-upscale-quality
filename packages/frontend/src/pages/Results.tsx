@@ -8,9 +8,10 @@ interface ResultsProps {
   currentJob: Job | null;
   originalImageUrl: string | null;
   onLogout: () => void;
+  user?: { username: string; email: string } | null;
 }
 
-export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, originalImageUrl, onLogout }) => {
+export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, originalImageUrl, onLogout, user }) => {
   const [viewMode, setViewMode] = useState('Slider');
   const [downloading, setDownloading] = useState(false);
   const [sliderPosition, setSliderPosition] = useState(50);
@@ -131,7 +132,7 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
           .results-metadata div { padding: 8px 0 !important; }
         }
       `}</style>
-      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} onLogout={onLogout} onNavigate={onNavigate} />
+      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} user={user} onLogout={onLogout} onNavigate={onNavigate} />
 
       <div className="results-layout" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 340px', flex: 1, minHeight: 0 }}>
         {/* Center - Preview */}

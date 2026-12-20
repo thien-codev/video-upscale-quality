@@ -1,3 +1,4 @@
+import { FACE_ENHANCE_AVAILABLE } from '../features';
 import React, { useRef, useState, useEffect } from 'react';
 import { Header, Button, Thumbnail } from '../components';
 import { theme } from '../theme';
@@ -27,6 +28,7 @@ interface UploadedProps {
   onEnhance: () => void;
   isAuthenticated?: boolean;
   onLogout?: () => void;
+  user?: { username: string; email: string } | null;
 }
 
 export const Uploaded: React.FC<UploadedProps> = ({
@@ -40,6 +42,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
   onEnhance,
   isAuthenticated = false,
   onLogout,
+  user,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [creditsBalance, setCreditsBalance] = useState<number>(0);
@@ -83,7 +86,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
           selectedFile.mediaType === 'Video' ? 'video' : 'image',
           settings.denoise,
           settings.sharpening,
-          settings.faceEnhance
+          FACE_ENHANCE_AVAILABLE && settings.faceEnhance
         );
         setEstimatedCredits(data.credits_required);
       } catch (error) {
@@ -97,7 +100,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
   if (!uploadedFiles || uploadedFiles.length === 0) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
-        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} onLogout={onLogout} onNavigate={onNavigate} />
+        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xxxl }}>
           <p>No file uploaded</p>
         </div>
@@ -109,7 +112,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
   if (!selectedFile) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
-        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} onLogout={onLogout} onNavigate={onNavigate} />
+        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xxxl }}>
           <p>No file selected</p>
         </div>
@@ -175,7 +178,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
           }
         }
       `}</style>
-      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} onLogout={onLogout} onNavigate={onNavigate} />
+      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
 
       <div className="uploaded-layout" style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 260px) minmax(0, 1fr) minmax(240px, 320px)', flex: 1, minHeight: 0, gap: 0 }}>
         {/* Left Sidebar - Files */}
@@ -240,11 +243,12 @@ export const Uploaded: React.FC<UploadedProps> = ({
             ref={fileInputRef}
             type="file"
             accept="image/*,video/*"
+            multiple
+            data-testid="add-more-input"
             style={{ display: 'none' }}
             onChange={(e) => {
-              if (e.target.files?.length) {
-                onAddMore(e.target.files[0]);
-              }
+              Array.from(e.target.files || []).forEach((f) => onAddMore(f));
+              e.target.value = '';
             }}
           />
 
@@ -370,7 +374,8 @@ export const Uploaded: React.FC<UploadedProps> = ({
             />
           </div>
 
-          {/* Face Enhancement */}
+          {/* Face Enhancement: hidden until a processor implements it (issue #9) */}
+          {FACE_ENHANCE_AVAILABLE && (
           <button
             onClick={() => onSettingsChange({ faceEnhance: !settings.faceEnhance })}
             style={{
@@ -394,6 +399,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
               {settings.faceEnhance ? 'On' : 'Off'}
             </span>
           </button>
+          )}
 
           {/* Output Format */}
           <div>
@@ -534,7 +540,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
               opacity: isAuthenticated && estimatedCredits > creditsBalance ? 0.6 : 1,
             }}
           >
-            Export
+            {uploadedFiles.length > 1 ? `Export all (${uploadedFiles.length} files)` : 'Export'}
           </button>
         </aside>
       </div>

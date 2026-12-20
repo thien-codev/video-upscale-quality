@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
+import { formatEta } from './History';
 import { Header, Button, ProgressBar } from '../components';
 import { theme } from '../theme';
 import { Job, jobsAPI } from '../services/api';
@@ -7,9 +9,10 @@ interface ProcessingProps {
   onNavigate: (page: string) => void;
   currentJob: Job | null;
   onJobUpdate?: (job: Job) => void;
+  user?: { username: string; email: string } | null;
 }
 
-export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, onJobUpdate }) => {
+export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, onJobUpdate, user }) => {
   const [progress, setProgress] = useState(currentJob?.progress_percentage || 0);
   const [elapsed, setElapsed] = useState(0);
   const [job, setJob] = useState(currentJob);
@@ -37,6 +40,8 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
           setTimeout(() => onNavigate('results'), 500);
         } else if (updatedJob.status === 'failed') {
           setTimeout(() => onNavigate('results'), 500);
+        } else if (updatedJob.status === 'cancelled') {
+          setTimeout(() => onNavigate('history'), 500);
         }
       } catch (error) {
         console.error('Failed to poll job status:', error);
@@ -59,7 +64,7 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
   if (!currentJob) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
-        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} onNavigate={onNavigate} />
+        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} user={user} onNavigate={onNavigate} />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xxxl, textAlign: 'center' }}>
           <p style={{ fontSize: '18px', marginBottom: theme.spacing.lg }}>No job in progress.</p>
           <Button onClick={() => onNavigate('home')}>Go back home</Button>
@@ -88,7 +93,7 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
           .processing-step { padding: 10px 0 !important; }
         }
       `}</style>
-      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} onNavigate={onNavigate} />
+      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} user={user} onNavigate={onNavigate} />
 
       <main className="processing-main" style={{ maxWidth: '760px', width: '100%', margin: '0 auto', padding: `64px ${theme.spacing.xxxl}`, boxSizing: 'border-box' }}>
         <div className="processing-label" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '14px', letterSpacing: '.08em', textTransform: 'uppercase', color: '#416180' }}>
@@ -102,8 +107,29 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
         <ProgressBar percentage={progress} />
 
         <div className="processing-info" style={{ fontFamily: theme.fonts.mono, fontSize: '12px', color: theme.colors.textMuted, marginTop: theme.spacing.md, marginBottom: `${theme.spacing.xxxl} * 1.75` }}>
-          Progress: {Math.round(progress)}% · Elapsed: {elapsed}s · Status: {job?.status || currentJob?.status}
+          Progress: {Math.round(progress)}% · Elapsed: {elapsed}s
+          {job?.estimated_remaining_seconds != null && (job?.status === 'processing') && (
+            <span data-testid="eta"> · About {formatEta(job.estimated_remaining_seconds)}</span>
+          )}
+          {' '}· Status: {job?.status || currentJob?.status}
         </div>
+        {job && ['pending', 'queued', 'processing'].includes(job.status) && (
+          <button
+            data-testid="cancel-job"
+            onClick={async () => {
+              try {
+                await jobsAPI.cancelJob(job.id);
+                toast.success('Job cancelled. Your credits were refunded.');
+                onNavigate('history');
+              } catch (e) {
+                toast.error(e instanceof Error ? e.message : 'Cancel failed');
+              }
+            }}
+            style={{ background: 'transparent', border: `1px solid ${theme.colors.border}`, padding: '8px 16px', cursor: 'pointer', marginBottom: theme.spacing.xl }}
+          >
+            Cancel job
+          </button>
+        )}
 
         {/* Steps */}
         <div style={{ borderTop: `1px solid ${theme.colors.border}` }}>

@@ -8,6 +8,7 @@ interface UploadingProps {
   isAuthenticated?: boolean;
   onNavigate: (page: string) => void;
   onSignIn: () => void;
+  user?: { username: string; email: string } | null;
 }
 
 export const Uploading: React.FC<UploadingProps> = ({
@@ -16,6 +17,7 @@ export const Uploading: React.FC<UploadingProps> = ({
   isAuthenticated = false,
   onNavigate,
   onSignIn,
+  user,
 }) => {
   const [progress, setProgress] = useState(0);
 
@@ -50,7 +52,7 @@ export const Uploading: React.FC<UploadingProps> = ({
   if (!uploadedFile) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
-        <Header currentPage="Upscaler" onSignIn={onSignIn} isAuthenticated={isAuthenticated} onNavigate={onNavigate} />
+        <Header currentPage="Upscaler" onSignIn={onSignIn} isAuthenticated={isAuthenticated} user={user} onNavigate={onNavigate} />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xxxl }}>
           <p>No file to upload</p>
         </div>
@@ -72,7 +74,7 @@ export const Uploading: React.FC<UploadingProps> = ({
           .uploading-heading { font-size: 28px !important; }
         }
       `}</style>
-      <Header currentPage="Upscaler" onSignIn={onSignIn} isAuthenticated={isAuthenticated} onNavigate={onNavigate} />
+      <Header currentPage="Upscaler" onSignIn={onSignIn} isAuthenticated={isAuthenticated} user={user} onNavigate={onNavigate} />
 
       <div className="uploading-container" style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xxxl }}>
         <div style={{ maxWidth: '500px', width: '100%', textAlign: 'center' }}>

@@ -1,5 +1,10 @@
 """Credit/token calculation for upscaling jobs."""
 
+# No processor implements face enhancement yet (issue #9), so the option is
+# hidden in the apps and never charged. Set to True only together with a real
+# face-restoration step in the worker.
+FACE_ENHANCE_AVAILABLE = False
+
 
 def calculate_job_credits(
     file_size_mb: float,
@@ -51,7 +56,7 @@ def calculate_job_credits(
     if sharpening_enabled:
         credits += 1.0
 
-    if face_enhance_enabled:
+    if face_enhance_enabled and FACE_ENHANCE_AVAILABLE:
         credits += 2.0
 
     # File type multiplier (video is more expensive)
@@ -97,7 +102,7 @@ def format_credits_breakdown(
     if sharpening_enabled:
         breakdown.append({"item": "Sharpening", "credits": 1.0})
 
-    if face_enhance_enabled:
+    if face_enhance_enabled and FACE_ENHANCE_AVAILABLE:
         breakdown.append({"item": "Face Enhancement", "credits": 2.0})
 
     # Calculate subtotal

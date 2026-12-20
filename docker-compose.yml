@@ -1,8 +1,57 @@
+# Full stack: postgres, redis, S3-compatible job storage, migrations,
+# API, Celery worker, Celery beat, frontend.
+#   docker compose up --build
+# API: http://localhost:5001   Frontend: http://localhost:8080
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: packages/backend/Dockerfile
+  image: upscale-backend:latest
+  # tini as PID 1 reaps processes orphaned when a cancelled job's script is killed
+  init: true
+  environment: &backend-env
+    DATABASE_URL: postgresql+psycopg://${DB_USER:-upscale}:${DB_PASSWORD:-password}@db:5432/${DB_NAME:-upscale}
+    DB_AUTO_CREATE: "false"
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/1
+    CELERY_RESULT_BACKEND_URL: redis://redis:6379/2
+    JWT_SECRET: ${JWT_SECRET:-dev-secret-key-change-in-production}
+    CORS_ORIGINS: '["http://localhost:8080","http://localhost:5173"]'
+    FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
+    UPSCALE_MODE: ${UPSCALE_MODE:-cpu}
+    # Job files live in S3-compatible storage so API and workers can run on
+    # different hosts. Set STORAGE_BACKEND=local (and share /data/jobs) for a
+    # single-host setup.
+    STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
+    S3_BUCKET: ${S3_BUCKET:-upscale-jobs}
+    S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://s3:8333}
+    S3_REGION: ${S3_REGION:-us-east-1}
+    # The bundled dev S3 service has no auth configured and is not published
+    # outside the compose network; set real keys for a hosted bucket.
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-dev}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-dev}
+    TEMP_DIR: /data/jobs
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    LOG_FORMAT: ${LOG_FORMAT:-json}
+    ADMIN_EMAILS: ${ADMIN_EMAILS:-[]}
+    # Payments (Stripe test or live keys; checkout returns 503 until set)
+    STRIPE_API_KEY: ${STRIPE_API_KEY:-}
+    STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    # Password reset / email confirmation mail (console = written to the API log)
+    EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
+    EMAIL_FROM: ${EMAIL_FROM:-AI Media Studio <no-reply@localhost>}
+    SMTP_HOST: ${SMTP_HOST:-}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_USERNAME: ${SMTP_USERNAME:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  volumes:
+    - jobs_data:/data/jobs
+  networks:
+    - upscale
+
 services:
-  # PostgreSQL Database
   db:
     image: postgres:15-alpine
-    container_name: upscale-db
     environment:
       POSTGRES_USER: ${DB_USER:-upscale}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-password}
@@ -10,102 +59,108 @@ services:
       POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-upscale}"]
-      interval: 10s
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
     networks:
       - upscale
 
-  # Redis Cache
   redis:
     image: redis:7-alpine
-    container_name: upscale-redis
     ports:
       - "6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
     networks:
       - upscale
 
-  # Backend API
-  api:
-    build:
-      context: ./packages/backend
-      dockerfile: Dockerfile
-    container_name: upscale-api
-    ports:
-      - "5001:5000"
-    environment:
-      NODE_ENV: development
-      PORT: 5000
-      DATABASE_URL: postgresql+psycopg://${DB_USER:-upscale}:${DB_PASSWORD:-password}@db:5432/${DB_NAME:-upscale}
-      REDIS_URL: redis://redis:6379/0
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-key-change-in-production}
-      CORS_ORIGIN: http://localhost:5173,http://localhost:5174,http://localhost:3000
-      LOG_LEVEL: debug
+  # S3-compatible object storage for job inputs and results (SeaweedFS S3 API;
+  # MinIO no longer publishes images on Docker Hub). Any S3 service works:
+  # point S3_ENDPOINT_URL at MinIO, R2 or leave it empty for AWS S3.
+  s3:
+    image: chrislusf/seaweedfs:latest
+    command: server -dir=/data -s3 -s3.port=8333 -master.volumeSizeLimitMB=1024
+    volumes:
+      - s3_data:/data
+    networks:
+      - upscale
+
+  # Creates the bucket once (waits for the S3 service), then exits
+  s3-init:
+    <<: *backend
+    command: python -m src.cli ensure-bucket
+    depends_on:
+      - s3
+
+  # Applies the Alembic migrations once, then exits
+  migrate:
+    <<: *backend
+    command: alembic upgrade head
     depends_on:
       db:
         condition: service_healthy
+
+  api:
+    <<: *backend
+    ports:
+      - "5001:5000"
+    command: uvicorn src.main:app --host 0.0.0.0 --port 5000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      s3-init:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
-    volumes:
-      - ./packages/backend/src:/app/src
-    command: uvicorn src.main:app --host 0.0.0.0 --port 5000 --reload
+
+  worker:
+    <<: *backend
+    command: celery -A src.celery_app worker --loglevel=INFO --concurrency=${WORKER_CONCURRENCY:-2}
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      s3-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  beat:
+    <<: *backend
+    command: celery -A src.celery_app beat --loglevel=INFO --schedule /tmp/celerybeat-schedule
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      s3-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  frontend:
+    image: upscale-frontend:latest
+    build:
+      context: ./packages/frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:5001/api/v1}
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
     networks:
       - upscale
 
-  # Frontend Web App (disabled for backend-only testing)
-  # Uncomment after frontend setup is complete
-  # frontend:
-  #   build:
-  #     context: ./packages/frontend
-  #     dockerfile: Dockerfile
-  #     target: builder
-  #   container_name: upscale-frontend
-  #   ports:
-  #     - "5173:5173"
-  #   environment:
-  #     VITE_API_URL: http://localhost:5000/api
-  #     VITE_ENV: development
-  #   volumes:
-  #     - ./packages/frontend/src:/app/src
-  #     - ./packages/frontend/index.html:/app/index.html
-  #     - ./packages/frontend/vite.config.ts:/app/vite.config.ts
-  #     - frontend_node_modules:/app/node_modules
-  #   command: npm run dev
-  #   networks:
-  #     - upscale
-
-  # Python Upscale Worker (Optional - integrate with existing Python setup)
-  # worker:
-  #   build:
-  #     context: ./worker
-  #     dockerfile: Dockerfile
-  #   container_name: upscale-worker
-  #   environment:
-  #     DATABASE_URL: postgresql://${DB_USER:-upscale}:${DB_PASSWORD:-password}@db:5432/${DB_NAME:-upscale}
-  #     REDIS_URL: redis://redis:6379/0
-  #   depends_on:
-  #     - db
-  #     - redis
-  #   volumes:
-  #     - ./worker:/app
-  #   command: python worker.py
-  #   networks:
-  #     - upscale
-
 volumes:
   postgres_data:
-    driver: local
-  frontend_node_modules:
-    driver: local
+  jobs_data:
+  s3_data:
 
 networks:
   upscale:

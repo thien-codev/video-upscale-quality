@@ -1,81 +1,58 @@
 """Celery background tasks."""
 
-import os
-import shutil
+import logging
 from datetime import datetime
-from pathlib import Path
 
-from celery import shared_task
 from sqlalchemy.orm import Session
 
 from .celery_app import celery_app
 from .config import get_settings
 from .db import SessionLocal
 from .models import ProcessingJob
+from .storage import get_storage, job_prefix
+
+logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
 
-@celery_app.task(bind=True)
-def cleanup_expired_jobs(self):
-    """
-    Delete files and database records for jobs past retention time.
+def cleanup_expired_files(db: Session, now: datetime = None) -> int:
+    """Delete stored files of jobs past retention_until. The job rows stay (history
+    and the credit ledger point at them); files_deleted_at records the cleanup."""
+    now = now or datetime.utcnow()
+    storage = get_storage()
+    expired = db.query(ProcessingJob).filter(
+        ProcessingJob.retention_until <= now,
+        ProcessingJob.files_deleted_at.is_(None),
+    ).all()
 
-    Runs hourly via Celery Beat.
-    """
+    cleaned = 0
+    for job in expired:
+        try:
+            for key in (job.input_file_path, job.output_file_path):
+                if key:
+                    storage.delete(key)
+            storage.delete_prefix(job_prefix(job.id))
+            job.files_deleted_at = now
+            cleaned += 1
+        except Exception:
+            logger.exception("Error cleaning up files of job %s", job.id)
+    db.commit()
+    return cleaned
+
+
+@celery_app.task(bind=True, name="tasks.cleanup_expired_jobs")
+def cleanup_expired_jobs(self):
+    """Delete files of jobs past retention time. Runs hourly via Celery Beat."""
     db = SessionLocal()
     try:
-        # Find expired jobs
-        expired_jobs = db.query(ProcessingJob).filter(
-            ProcessingJob.retention_until <= datetime.utcnow()
-        ).all()
-
-        cleanup_count = 0
-
-        for job in expired_jobs:
-            try:
-                # Delete temporary files from disk
-                if job.input_file_path:
-                    input_path = Path(job.input_file_path)
-                    if input_path.exists():
-                        input_path.unlink()
-
-                if job.output_file_path:
-                    output_path = Path(job.output_file_path)
-                    if output_path.exists():
-                        output_path.unlink()
-
-                # Clean up job directory if empty
-                job_dir = Path(job.input_file_path).parent if job.input_file_path else None
-                if job_dir and job_dir.exists():
-                    try:
-                        job_dir.rmdir()  # Only removes if empty
-                    except OSError:
-                        pass  # Directory not empty, leave it
-
-                # Delete from database
-                db.delete(job)
-                cleanup_count += 1
-
-            except Exception as e:
-                print(f"Error cleaning up job {job.id}: {e}")
-                continue
-
-        db.commit()
-
-        return {
-            "status": "success",
-            "cleaned_jobs": cleanup_count,
-            "timestamp": datetime.utcnow().isoformat()
-        }
-
+        cleaned = cleanup_expired_files(db)
+        logger.info("Retention cleanup removed files of %d job(s)", cleaned)
+        return {"status": "success", "cleaned_jobs": cleaned, "timestamp": datetime.utcnow().isoformat()}
     except Exception as e:
         db.rollback()
-        return {
-            "status": "failed",
-            "error": str(e),
-            "timestamp": datetime.utcnow().isoformat()
-        }
+        logger.exception("Retention cleanup failed")
+        return {"status": "failed", "error": str(e), "timestamp": datetime.utcnow().isoformat()}
     finally:
         db.close()
 

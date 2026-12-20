@@ -5,9 +5,11 @@ import { theme } from '../theme';
 interface ExamplesProps {
   onNavigate: (page: string) => void;
   isAuthenticated?: boolean;
+  user?: { username: string; email: string } | null;
+  onLogout?: () => void;
 }
 
-export const Examples: React.FC<ExamplesProps> = ({ onNavigate, isAuthenticated = false }) => {
+export const Examples: React.FC<ExamplesProps> = ({ onNavigate, isAuthenticated = false, user, onLogout }) => {
   const examples = [
     { title: 'Portraits', type: 'Image' },
     { title: 'Landscapes', type: 'Image' },
@@ -38,7 +40,7 @@ export const Examples: React.FC<ExamplesProps> = ({ onNavigate, isAuthenticated 
           .examples-title { font-size: 14px !important; }
         }
       `}</style>
-      <Header currentPage="Examples" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} onNavigate={onNavigate} />
+      <Header currentPage="Examples" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
 
       <main className="examples-main" style={{ maxWidth: '1120px', width: '100%', margin: '0 auto', padding: `56px ${theme.spacing.xxxl}`, boxSizing: 'border-box' }}>
         <div className="examples-label" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '14px', letterSpacing: '.08em', textTransform: 'uppercase', color: '#416180', marginBottom: theme.spacing.md }}>
