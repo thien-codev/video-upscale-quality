@@ -130,6 +130,12 @@ class Settings(BaseSettings):
     celery_broker_url: str = "redis://localhost:6379/1"
     celery_result_backend_url: str = "redis://localhost:6379/2"
 
+    # Google OAuth (set via environment only; never commit real values)
+    google_client_id: Optional[str] = None
+    google_client_secret: Optional[str] = None
+    google_redirect_uri: str = "http://localhost:5001/auth/google/callback"
+    frontend_url: str = "http://localhost:5173"
+
     # Stripe (optional, for phase 4)
     stripe_api_key: Optional[str] = None
     stripe_webhook_secret: Optional[str] = None
