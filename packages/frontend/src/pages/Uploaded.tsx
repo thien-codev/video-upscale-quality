@@ -1,3 +1,4 @@
+import { FACE_ENHANCE_AVAILABLE } from '../features';
 import React, { useRef, useState, useEffect } from 'react';
 import { Header, Button, Thumbnail } from '../components';
 import { theme } from '../theme';
@@ -85,7 +86,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
           selectedFile.mediaType === 'Video' ? 'video' : 'image',
           settings.denoise,
           settings.sharpening,
-          settings.faceEnhance
+          FACE_ENHANCE_AVAILABLE && settings.faceEnhance
         );
         setEstimatedCredits(data.credits_required);
       } catch (error) {
@@ -242,11 +243,12 @@ export const Uploaded: React.FC<UploadedProps> = ({
             ref={fileInputRef}
             type="file"
             accept="image/*,video/*"
+            multiple
+            data-testid="add-more-input"
             style={{ display: 'none' }}
             onChange={(e) => {
-              if (e.target.files?.length) {
-                onAddMore(e.target.files[0]);
-              }
+              Array.from(e.target.files || []).forEach((f) => onAddMore(f));
+              e.target.value = '';
             }}
           />
 
@@ -372,7 +374,8 @@ export const Uploaded: React.FC<UploadedProps> = ({
             />
           </div>
 
-          {/* Face Enhancement */}
+          {/* Face Enhancement: hidden until a processor implements it (issue #9) */}
+          {FACE_ENHANCE_AVAILABLE && (
           <button
             onClick={() => onSettingsChange({ faceEnhance: !settings.faceEnhance })}
             style={{
@@ -396,6 +399,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
               {settings.faceEnhance ? 'On' : 'Off'}
             </span>
           </button>
+          )}
 
           {/* Output Format */}
           <div>
@@ -536,7 +540,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
               opacity: isAuthenticated && estimatedCredits > creditsBalance ? 0.6 : 1,
             }}
           >
-            Export
+            {uploadedFiles.length > 1 ? `Export all (${uploadedFiles.length} files)` : 'Export'}
           </button>
         </aside>
       </div>

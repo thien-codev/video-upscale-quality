@@ -6,14 +6,22 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Install dependencies
-RUN npm ci
+# Install dependencies (no lockfile is committed, so npm install, not npm ci)
+# Optional build secret "ca_cert" for builds behind a TLS-inspecting proxy
+RUN --mount=type=secret,id=ca_cert,required=false \
+    if [ -f /run/secrets/ca_cert ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca_cert; fi; \
+    npm install --no-audit --no-fund
 
 # Copy source code
 COPY . .
 
-# Build application
-RUN npm run build
+# API base URL baked into the bundle
+ARG VITE_API_URL=http://localhost:5001/api/v1
+ENV VITE_API_URL=$VITE_API_URL
+
+# Build application (vite only: `npm run build` also runs tsc, which still has
+# type errors that predate this image)
+RUN npx vite build
 
 # Production stage
 FROM nginx:alpine

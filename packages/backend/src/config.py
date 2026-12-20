@@ -1,6 +1,7 @@
 """Application configuration."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Optional
 
 from pydantic_settings import BaseSettings
@@ -22,6 +23,9 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = "postgresql://upscale:password@localhost:5432/upscale"
+    # Dev convenience: create missing tables on startup. Deployments set this to
+    # false and run `alembic upgrade head` instead.
+    db_auto_create: bool = True
     database_pool_size: int = 10
     database_max_overflow: int = 20
 
@@ -52,9 +56,23 @@ class Settings(BaseSettings):
     allowed_video_formats: list[str] = ["mp4", "mov", "mkv", "webm"]
     file_retention_hours: int = 24  # Auto-delete files after 24 hours
 
+    # Job file storage: "local" (files under temp_dir, single host / dev) or
+    # "s3" (any S3-compatible service: AWS S3, MinIO, R2) so API and workers on
+    # different machines share files.
+    storage_backend: str = "local"
+    s3_bucket: Optional[str] = None
+    s3_prefix: str = ""
+    s3_endpoint_url: Optional[str] = None  # e.g. http://minio:9000; empty for AWS
+    s3_region: Optional[str] = None
+    s3_access_key_id: Optional[str] = None
+    s3_secret_access_key: Optional[str] = None
+    # Where workers keep per-job scratch copies (default: system temp dir)
+    worker_scratch_dir: Optional[str] = None
+
     # Processing
-    upscale_script_dir: str = "../../scripts"  # Relative to packages/backend/src/
-    max_concurrent_jobs: int = 5
+    # Repo-level scripts/ folder (packages/backend/src/config.py -> repo root)
+    upscale_script_dir: str = str(Path(__file__).resolve().parents[3] / "scripts")
+    max_concurrent_jobs: int = 10  # per-user ceiling on top of the plan's concurrent_jobs
     job_timeout_seconds: int = 3600  # 1 hour
 
     # Celery
@@ -65,9 +83,24 @@ class Settings(BaseSettings):
     stripe_api_key: Optional[str] = None
     stripe_webhook_secret: Optional[str] = None
 
-    # Logging
+    # Logging: "json" for one JSON object per line (deployments), "text" for dev
     log_level: str = "INFO"
-    log_format: str = "json"
+    log_format: str = "text"
+    sentry_dsn: Optional[str] = None  # optional error tracking (needs sentry-sdk)
+
+    # Email (password reset, email verification)
+    email_backend: str = "console"  # console | smtp | memory
+    email_from: str = "AI Media Studio <no-reply@localhost>"
+    smtp_host: str = "localhost"
+    smtp_port: int = 587
+    smtp_username: Optional[str] = None
+    smtp_password: Optional[str] = None
+    smtp_use_tls: bool = True
+    password_reset_token_minutes: int = 60
+    email_verify_token_hours: int = 48
+
+    # Admin: these emails are treated as admins in addition to users.is_admin
+    admin_emails: list[str] = []
 
     class Config:
         env_file = ".env"

@@ -6,6 +6,7 @@ from uuid import uuid4
 from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, ForeignKey, Text, JSON, Index
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
+from sqlalchemy.sql.expression import false as sql_false
 
 from .db import Base
 
@@ -25,6 +26,8 @@ class User(Base):
     auth_provider = Column(String(50), default="password", nullable=False)  # 'password' or 'google'
     profile_picture_url = Column(String(1024), nullable=True)  # Profile picture from Google or other providers
     is_active = Column(Boolean, default=True)
+    is_admin = Column(Boolean, default=False, nullable=False, server_default=sql_false())
+    email_verified = Column(Boolean, default=False, nullable=False, server_default=sql_false())
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -38,8 +41,23 @@ class User(Base):
         return f"<User(id={self.id}, email={self.email})>"
 
 
+class AuthToken(Base):
+    """Single-use, expiring token for password reset or email verification.
+    Only a SHA-256 hash of the token is stored."""
+
+    __tablename__ = "auth_tokens"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    purpose = Column(String(32), nullable=False)  # 'password_reset' | 'email_verify'
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class ProcessingJob(Base):
-    """Processing job for upscaling/enhancement. Files stored temporarily in /tmp/upscale/jobs/"""
+    """Processing job for upscaling/enhancement. Files live in job storage (local or S3) until retention_until."""
 
     __tablename__ = "processing_jobs"
 
@@ -49,13 +67,13 @@ class ProcessingJob(Base):
     job_type = Column(String(50), nullable=False)  # 'image_upscale', 'video_upscale'
     status = Column(String(50), default="pending", nullable=False, index=True)  # pending, queued, processing, completed, failed
 
-    # Input file (temporary, stored in /tmp/upscale/jobs/{job_id}/)
+    # Input file: storage key jobs/{job_id}/input/{filename} (see storage.py)
     input_filename = Column(String(255), nullable=False)
     input_file_type = Column(String(50), nullable=False)  # 'image' or 'video'
-    input_file_path = Column(String(1024), nullable=False)  # /tmp/upscale/jobs/{job_id}/input.jpg
+    input_file_path = Column(String(1024), nullable=False)
 
-    # Output file (temporary, stored in /tmp/upscale/jobs/{job_id}/)
-    output_file_path = Column(String(1024), nullable=True)  # /tmp/upscale/jobs/{job_id}/output.jpg
+    # Output file: storage key jobs/{job_id}/output/{filename}
+    output_file_path = Column(String(1024), nullable=True)
 
     # Configuration
     config = Column(JSON, nullable=False)  # {'scale': 4, 'denoise_strength': 0.5, ...}
@@ -79,6 +97,7 @@ class ProcessingJob(Base):
 
     # Retention & Auto-cleanup
     retention_until = Column(DateTime, nullable=False)  # Files auto-deleted after this time
+    files_deleted_at = Column(DateTime, nullable=True)  # Set when cleanup removed the files
 
     # Error Handling
     error_message = Column(Text, nullable=True)
@@ -179,7 +198,7 @@ class CreditTransaction(Base):
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
     job_id = Column(UUID(as_uuid=True), ForeignKey("processing_jobs.id"), nullable=True)
 
-    transaction_type = Column(String(50), nullable=False)  # 'reserve', 'consume', 'refund', 'subscription_grant', 'purchase'
+    transaction_type = Column(String(50), nullable=False)  # 'grant', 'reserve', 'consume', 'refund', 'subscription_grant', 'purchase', 'admin_adjustment'
     credit_amount = Column(Float, nullable=False)
     balance_before = Column(Float, nullable=False)
     balance_after = Column(Float, nullable=False)

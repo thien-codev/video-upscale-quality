@@ -122,3 +122,11 @@ async def get_current_user(credentials=Depends(security)) -> UUID:
     token = credentials.credentials
     decoded = verify_token(token)
     return decoded["user_id"]
+
+
+def is_admin_user(user) -> bool:
+    """users.is_admin, or the email is listed in ADMIN_EMAILS."""
+    if user is None or not user.is_active:
+        return False
+    admin_emails = {e.strip().lower() for e in get_settings().admin_emails}
+    return bool(user.is_admin) or (user.email or "").lower() in admin_emails

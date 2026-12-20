@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
+import { formatEta } from './History';
 import { Header, Button, ProgressBar } from '../components';
 import { theme } from '../theme';
 import { Job, jobsAPI } from '../services/api';
@@ -38,6 +40,8 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
           setTimeout(() => onNavigate('results'), 500);
         } else if (updatedJob.status === 'failed') {
           setTimeout(() => onNavigate('results'), 500);
+        } else if (updatedJob.status === 'cancelled') {
+          setTimeout(() => onNavigate('history'), 500);
         }
       } catch (error) {
         console.error('Failed to poll job status:', error);
@@ -103,8 +107,29 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
         <ProgressBar percentage={progress} />
 
         <div className="processing-info" style={{ fontFamily: theme.fonts.mono, fontSize: '12px', color: theme.colors.textMuted, marginTop: theme.spacing.md, marginBottom: `${theme.spacing.xxxl} * 1.75` }}>
-          Progress: {Math.round(progress)}% · Elapsed: {elapsed}s · Status: {job?.status || currentJob?.status}
+          Progress: {Math.round(progress)}% · Elapsed: {elapsed}s
+          {job?.estimated_remaining_seconds != null && (job?.status === 'processing') && (
+            <span data-testid="eta"> · About {formatEta(job.estimated_remaining_seconds)}</span>
+          )}
+          {' '}· Status: {job?.status || currentJob?.status}
         </div>
+        {job && ['pending', 'queued', 'processing'].includes(job.status) && (
+          <button
+            data-testid="cancel-job"
+            onClick={async () => {
+              try {
+                await jobsAPI.cancelJob(job.id);
+                toast.success('Job cancelled. Your credits were refunded.');
+                onNavigate('history');
+              } catch (e) {
+                toast.error(e instanceof Error ? e.message : 'Cancel failed');
+              }
+            }}
+            style={{ background: 'transparent', border: `1px solid ${theme.colors.border}`, padding: '8px 16px', cursor: 'pointer', marginBottom: theme.spacing.xl }}
+          >
+            Cancel job
+          </button>
+        )}
 
         {/* Steps */}
         <div style={{ borderTop: `1px solid ${theme.colors.border}` }}>

@@ -1,6 +1,7 @@
 import toast from 'react-hot-toast';
+import { FACE_ENHANCE_AVAILABLE } from '../features';
 
-export const API_URL = 'http://localhost:5001/api/v1';
+export const API_URL: string = (import.meta as any).env?.VITE_API_URL || 'http://localhost:5001/api/v1';
 
 export interface LoginResponse {
   access_token: string;
@@ -20,6 +21,8 @@ export interface Job {
   started_at?: string;
   completed_at?: string;
   error_message?: string;
+  estimated_remaining_seconds?: number | null;
+  credits_reserved?: number;
   config?: {
     output_format?: string;
     [key: string]: any;
@@ -95,6 +98,7 @@ const errorMessage = async (response: Response, fallback: string): Promise<strin
   try {
     const body = await response.json();
     if (typeof body.detail === 'string') return body.detail;
+    if (body.detail && typeof body.detail.message === 'string') return body.detail.message;
     if (Array.isArray(body.detail) && body.detail.length > 0) {
       return body.detail
         .map((d: { msg?: string }) => (d.msg || '').replace(/^Value error, /, ''))
@@ -140,7 +144,54 @@ export const authAPI = {
     }
   },
 
-  getCurrentUser: async (): Promise<{ id: string; email: string; username: string }> => {
+  forgotPassword: async (email: string): Promise<string> => {
+    const response = await fetch(`${API_URL}/auth/password/forgot`, {
+      method: 'POST',
+      headers: getHeaders(false),
+      body: JSON.stringify({ email }),
+    });
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not send the reset email'));
+    return (await response.json()).message;
+  },
+
+  resetPassword: async (token: string, newPassword: string): Promise<string> => {
+    const response = await fetch(`${API_URL}/auth/password/reset`, {
+      method: 'POST',
+      headers: getHeaders(false),
+      body: JSON.stringify({ token, new_password: newPassword }),
+    });
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not reset the password'));
+    return (await response.json()).message;
+  },
+
+  changePassword: async (currentPassword: string, newPassword: string): Promise<void> => {
+    const response = await fetch(`${API_URL}/auth/password/change`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    });
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not change the password'));
+  },
+
+  verifyEmail: async (token: string): Promise<string> => {
+    const response = await fetch(`${API_URL}/auth/email/verify`, {
+      method: 'POST',
+      headers: getHeaders(false),
+      body: JSON.stringify({ token }),
+    });
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not confirm the email'));
+    return (await response.json()).message;
+  },
+
+  resendVerification: async (): Promise<string> => {
+    const response = await fetch(`${API_URL}/auth/email/verify/resend`, { method: 'POST', headers: getHeaders() });
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not send the email'));
+    return (await response.json()).message;
+  },
+
+  getCurrentUser: async (): Promise<{ id: string; email: string; username: string; is_admin?: boolean; email_verified?: boolean; auth_provider?: string; profile_picture_url?: string | null }> => {
     const response = await fetch(`${API_URL}/auth/me`, {
       headers: getHeaders(),
     });
@@ -168,7 +219,7 @@ export const jobsAPI = {
     formData.append('scale', scaleValue);
     formData.append('denoise', denoise.toString());
     formData.append('sharpening', sharpening.toString());
-    formData.append('face_enhance_enabled', faceEnhance ? 'true' : 'false');
+    if (FACE_ENHANCE_AVAILABLE && faceEnhance) formData.append('face_enhance_enabled', 'true');
     formData.append('output_format', format.toLowerCase());
 
     // Build headers - include auth if available, but don't fail if not
@@ -184,8 +235,34 @@ export const jobsAPI = {
       body: formData,
     });
 
+    // Anonymous users asking for more than the free tier get 401 login_required;
+    // that's not an expired session.
+    if (response.status === 401 && !token) throw new Error(await errorMessage(response, 'Please sign in'));
     await handleResponse(response);
-    if (!response.ok) throw new Error('Failed to create job');
+    // 402 insufficient credits, 403 plan limit, 429 too many running jobs: show the server's message
+    if (!response.ok) throw new Error(await errorMessage(response, 'Failed to create job'));
+    return response.json();
+  },
+
+  // Several files with the same settings; the server creates one job per file
+  createBatch: async (files: File[], scale: string = '4x', denoise: number = 40, sharpening: number = 30, faceEnhance: boolean = false, format: string = 'PNG'): Promise<{ count: number; jobs: CreateJobResponse[] }> => {
+    const formData = new FormData();
+    files.forEach((f) => formData.append('files', f));
+    formData.append('scale', scale.replace('x', ''));
+    formData.append('denoise', denoise.toString());
+    formData.append('sharpening', sharpening.toString());
+    if (FACE_ENHANCE_AVAILABLE && faceEnhance) formData.append('face_enhance_enabled', 'true');
+    formData.append('output_format', format.toLowerCase());
+
+    const token = getToken();
+    const response = await fetch(`${API_URL}/jobs/batch`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    if (response.status === 401 && !token) throw new Error(await errorMessage(response, 'Please sign in'));
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Failed to create jobs'));
     return response.json();
   },
 
@@ -199,11 +276,21 @@ export const jobsAPI = {
   },
 
   listJobs: async (): Promise<Job[]> => {
-    const response = await fetch(`${API_URL}/jobs/`, {
+    const response = await fetch(`${API_URL}/jobs`, {
       headers: getHeaders(),
     });
-    if (!response.ok) throw new Error('Failed to list jobs');
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Failed to list jobs'));
     return response.json();
+  },
+
+  cancelJob: async (jobId: string) => {
+    const response = await fetch(`${API_URL}/jobs/${jobId}/cancel`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Failed to cancel job'));
   },
 
   deleteJob: async (jobId: string) => {
@@ -230,7 +317,7 @@ export const jobsAPI = {
         try {
           const job = await jobsAPI.getJob(jobId);
           console.log(`Job status: ${job.status}, output: ${job.output_file_path}`);
-          if (job.status === 'completed' || job.status === 'failed') {
+          if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
             console.log('Job finished:', job);
             resolve(job);
           } else {
@@ -261,7 +348,7 @@ export const jobsAPI = {
     formData.append('file_type', fileType);
     formData.append('denoise', denoise.toString());
     formData.append('sharpening', sharpening.toString());
-    formData.append('face_enhance', faceEnhance.toString());
+    if (FACE_ENHANCE_AVAILABLE && faceEnhance) formData.append('face_enhance', 'true');
 
     const response = await fetch(`${API_URL}/jobs/credits/estimate`, {
       method: 'POST',
@@ -280,13 +367,111 @@ export const jobsAPI = {
     return response.json();
   },
 
-  getCurrentUser: async (): Promise<{ id: string; email: string; username: string }> => {
+  getCurrentUser: async (): Promise<{ id: string; email: string; username: string; is_admin?: boolean; email_verified?: boolean; auth_provider?: string; profile_picture_url?: string | null }> => {
     const response = await fetch(`${API_URL}/auth/me`, {
       headers: getHeaders(),
     });
     await handleResponse(response);
     if (!response.ok) throw new Error('Failed to fetch user profile');
     return response.json();
+  },
+};
+
+// Billing API
+export interface Plan {
+  id: string;
+  name: string;
+  monthly_price: number;
+  annual_price: number;
+  monthly_credits: number;
+  max_image_resolution: string;
+  max_video_resolution: string;
+  concurrent_jobs: number;
+  batch_size_limit: number;
+}
+
+export interface CreditPack {
+  id: string;
+  credits: number;
+  price: number;
+}
+
+export const billingAPI = {
+  plans: async (): Promise<{ plans: Plan[]; credit_packs: CreditPack[]; checkout_enabled: boolean }> => {
+    const response = await fetch(`${API_URL}/billing/plans`);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not load plans'));
+    return response.json();
+  },
+
+  subscription: async (): Promise<{ plan: string; status: string; billing_cycle: string | null; current_period_end: string | null }> => {
+    const response = await fetch(`${API_URL}/billing/subscription`, { headers: getHeaders() });
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not load subscription'));
+    return response.json();
+  },
+
+  // Returns the Stripe Checkout URL; the caller redirects the browser there
+  checkout: async (body: { kind: 'subscription'; plan: string; billing_cycle: 'monthly' | 'annual' } | { kind: 'credits'; pack: string }): Promise<string> => {
+    const response = await fetch(`${API_URL}/billing/checkout`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(body),
+    });
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not start checkout'));
+    const data = await response.json();
+    return data.checkout_url;
+  },
+};
+
+// Admin API (admin users only; the server returns 403 for everyone else)
+export interface AdminUser {
+  id: string;
+  email: string;
+  username: string | null;
+  auth_provider: string;
+  is_active: boolean;
+  is_admin: boolean;
+  credits: number;
+  job_count: number;
+  created_at: string;
+}
+
+export interface AdminJob {
+  id: string;
+  user_id: string | null;
+  user_email: string | null;
+  job_type: string;
+  status: string;
+  input_filename: string;
+  progress_percentage: number;
+  credits_reserved: number;
+  error_message: string | null;
+  worker_id: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+const adminGet = async <T,>(path: string): Promise<T> => {
+  const response = await fetch(`${API_URL}/admin${path}`, { headers: getHeaders() });
+  await handleResponse(response);
+  if (!response.ok) throw new Error(await errorMessage(response, 'Admin request failed'));
+  return response.json();
+};
+
+export const adminAPI = {
+  stats: () => adminGet<{ users: number; jobs_by_status: Record<string, number>; credits_outstanding: number }>('/stats'),
+  users: (q = '') => adminGet<{ total: number; users: AdminUser[] }>(`/users${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  jobs: (status = '') => adminGet<{ total: number; jobs: AdminJob[] }>(`/jobs${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  adjustCredits: async (userId: string, amount: number, reason: string) => {
+    const response = await fetch(`${API_URL}/admin/users/${userId}/credits`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({ amount, reason }),
+    });
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Credit adjustment failed'));
+    return response.json() as Promise<{ transaction_id: string; balance_before: number; balance_after: number }>;
   },
 };
 

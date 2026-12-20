@@ -1,6 +1,9 @@
 """FastAPI application factory."""
 
-from fastapi import FastAPI
+import time
+import uuid
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
@@ -9,8 +12,10 @@ from pathlib import Path
 
 from .config import get_settings
 from .db import init_db
+from .logging_config import configure_logging, request_id_var
 
 settings = get_settings()
+configure_logging(settings)
 
 # Setup logging
 logger = logging.getLogger(__name__)
@@ -27,9 +32,20 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json",
     )
 
-    # Initialize database
-    init_db()
-    logger.info("Database initialized")
+    # Initialize database (dev only; deployments run `alembic upgrade head`)
+    if settings.db_auto_create:
+        init_db()
+        logger.info("Database tables created (db_auto_create=true)")
+
+    # Pricing plans are seeded (idempotently) so limits and billing have rows to use
+    try:
+        from .db import SessionLocal
+        from .plans import seed_plans
+
+        with SessionLocal() as db:
+            seed_plans(db)
+    except Exception as e:  # e.g. tables not migrated yet
+        logger.warning(f"Could not seed pricing plans: {e}")
 
     # Middleware: CORS
     app.add_middleware(
@@ -38,11 +54,37 @@ def create_app() -> FastAPI:
         allow_credentials=settings.cors_credentials,
         allow_methods=settings.cors_methods,
         allow_headers=settings.cors_headers,
-        expose_headers=["content-disposition"],
+        expose_headers=["content-disposition", "x-request-id"],
     )
 
     # Middleware: Gzip compression
     app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+    access_logger = logging.getLogger("upscale.access")
+
+    @app.middleware("http")
+    async def request_id_and_access_log(request: Request, call_next):
+        """Tag every log line of a request with its id and write one access line."""
+        rid = request.headers.get("x-request-id") or uuid.uuid4().hex[:16]
+        token = request_id_var.set(rid)
+        start = time.perf_counter()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            response.headers["X-Request-ID"] = rid
+            return response
+        finally:
+            access_logger.info(
+                "%s %s %s", request.method, request.url.path, status_code,
+                extra={
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": status_code,
+                    "duration_ms": round((time.perf_counter() - start) * 1000, 1),
+                },
+            )
+            request_id_var.reset(token)
 
     # Health check endpoint
     @app.get("/health")
@@ -51,10 +93,13 @@ def create_app() -> FastAPI:
         return {"status": "ok", "version": settings.app_version}
 
     # Import and include routers
-    from .routes import auth, jobs
+    from .routes import auth, account, jobs, admin, billing
 
     app.include_router(auth.router, prefix="/api/v1", tags=["auth"])
+    app.include_router(account.router, prefix="/api/v1", tags=["auth"])
     app.include_router(jobs.router, prefix="/api/v1", tags=["jobs"])
+    app.include_router(admin.router, prefix="/api/v1", tags=["admin"])
+    app.include_router(billing.router, prefix="/api/v1", tags=["billing"])
     # Google OAuth redirect target: /auth/google/callback (outside /api/v1)
     app.include_router(auth.google_router)
 
