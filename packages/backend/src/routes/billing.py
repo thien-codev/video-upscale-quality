@@ -22,6 +22,7 @@ from ..db import get_db
 from ..ledger import add_credits
 from ..models import Payment, PricingPlan, Subscription, User
 from ..plans import CREDIT_PACKS, PAID_PLANS, PLANS, active_subscription, get_plan, get_user_plan
+from ..api_models import CheckoutResponse, PlansResponse, SubscriptionOut, WebhookResponse
 from ..security import get_current_user
 
 router = APIRouter(prefix="/billing")
@@ -47,7 +48,7 @@ def _stripe():
 # Plans
 # ---------------------------------------------------------------------------
 
-@router.get("/plans")
+@router.get("/plans", response_model=PlansResponse)
 def list_plans(db: Session = Depends(get_db)):
     """Public: plans and credit packs for the Pricing page."""
     get_user_plan(db, None)  # makes sure the plan rows exist
@@ -76,7 +77,7 @@ def list_plans(db: Session = Depends(get_db)):
     }
 
 
-@router.get("/subscription")
+@router.get("/subscription", response_model=SubscriptionOut)
 def my_subscription(user_id: UUID = Depends(get_current_user), db: Session = Depends(get_db)):
     plan = get_user_plan(db, user_id)
     sub = active_subscription(db, user_id)
@@ -99,7 +100,7 @@ class CheckoutRequest(BaseModel):
     pack: Optional[str] = None  # for kind=credits: credits_100 | credits_500 | credits_1500
 
 
-@router.post("/checkout")
+@router.post("/checkout", response_model=CheckoutResponse)
 def create_checkout(
     body: CheckoutRequest,
     user_id: UUID = Depends(get_current_user),
@@ -287,7 +288,7 @@ HANDLERS = {
 }
 
 
-@router.post("/webhook")
+@router.post("/webhook", response_model=WebhookResponse)
 async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
     """Stripe calls this. The Stripe-Signature header is verified with
     STRIPE_WEBHOOK_SECRET before anything is processed; events are idempotent

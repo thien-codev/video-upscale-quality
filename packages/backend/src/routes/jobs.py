@@ -16,7 +16,8 @@ from ..db import get_db
 from ..errors import ApiError
 from ..security import get_current_user, get_optional_user, safe_equal
 from ..models import ProcessingJob, CreditWallet, CreditTransaction
-from ..schemas import ProcessingJobResponse, JobCreatedResponse, JobPage, TransactionPage
+from ..schemas import BatchJobsResponse, ProcessingJobResponse, JobCreatedResponse, JobPage, TransactionPage
+from ..api_models import (CreditEstimateResponse, DeleteJobsResponse, SupportedScalesResponse, WalletResponse)
 from ..pagination import paginate, DEFAULT_LIMIT, MAX_LIMIT
 from ..ratelimit import enforce_job_creation
 from ..config import get_settings
@@ -43,7 +44,7 @@ def delete_job_files(job: ProcessingJob) -> None:
     storage.delete_prefix(job_prefix(job.id))
 
 
-@router.get("/supported-scales")
+@router.get("/supported-scales", response_model=SupportedScalesResponse)
 async def get_supported_scales(file_type: str):
     """Get supported upscaling scales for a file type.
 
@@ -420,7 +421,7 @@ async def create_job(
         raise HTTPException(status_code=500, detail="Failed to create job")
 
 
-@router.post("/batch")
+@router.post("/batch", response_model=BatchJobsResponse)
 async def create_batch(
     request: Request,
     files: list[UploadFile] = File(..., description="One or more files; one job is created per file"),
@@ -561,7 +562,7 @@ async def delete_job(
     db.commit()
 
 
-@router.delete("", status_code=200)
+@router.delete("", status_code=200, response_model=DeleteJobsResponse)
 async def delete_all_jobs(
     user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -584,7 +585,15 @@ async def delete_all_jobs(
     return {"deleted_count": deleted_count, "message": f"Deleted {deleted_count} job(s)"}
 
 
-@router.get("/{job_id}/download")
+RESULT_FILE_RESPONSE = {
+    200: {
+        "description": "The result file, with the media type of its format (image/png, video/mp4, ...)",
+        "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+    }
+}
+
+
+@router.get("/{job_id}/download", responses=RESULT_FILE_RESPONSE)
 async def download_result(
     job_id: UUID,
     user_id: Optional[UUID] = Depends(get_optional_user),
@@ -620,7 +629,7 @@ async def download_result(
     return StreamingResponse(storage.iter_bytes(key), media_type="application/octet-stream", headers=headers)
 
 
-@router.get("/credits/wallet")
+@router.get("/credits/wallet", response_model=WalletResponse)
 async def get_user_credits(
     user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -640,7 +649,7 @@ async def get_user_credits(
     }
 
 
-@router.post("/credits/estimate")
+@router.post("/credits/estimate", response_model=CreditEstimateResponse)
 async def estimate_credits(
     file_size_mb: float = Form(...),
     scale: int = Form(4),
