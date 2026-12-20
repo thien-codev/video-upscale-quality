@@ -270,6 +270,7 @@ def create_jobs(
     face_enhance_enabled: bool,
     output_format: str,
     idempotency_key: Optional[str] = None,
+    guest_token_hash: Optional[str] = None,
 ) -> list[ProcessingJob]:
     """Validate, check plan limits and credits, store the uploads and queue one
     job per file. All-or-nothing: if any file can't be accepted, nothing is kept.
@@ -303,8 +304,12 @@ def create_jobs(
         for file, (file_type, job_type) in zip(files, types):
             job_id = uuid4()
             file.file.seek(0, 2)
-            size_mb = file.file.tell() / (1024 * 1024)
+            size_bytes = file.file.tell()
+            size_mb = size_bytes / (1024 * 1024)
             file.file.seek(0)
+            if size_bytes > settings.max_file_size_mb * 1024 * 1024:
+                raise ApiError(413, "file_too_large", f"{file.filename} is larger than the {settings.max_file_size_mb} MB limit",
+                               max_mb=settings.max_file_size_mb)
             key = input_key(job_id, file.filename)
             stored_ids.append(job_id)
             storage.save_fileobj(file.file, key)
@@ -320,7 +325,10 @@ def create_jobs(
             token = None
             token_hash = None
             if user_id is None:
-                token, token_hash = new_job_token()
+                if guest_token_hash:
+                    token_hash = guest_token_hash  # the upload session's token also opens its job
+                else:
+                    token, token_hash = new_job_token()
             job = ProcessingJob(
                 id=job_id,
                 user_id=user_id,

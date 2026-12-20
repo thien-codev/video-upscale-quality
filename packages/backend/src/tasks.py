@@ -38,6 +38,11 @@ def cleanup_expired_files(db: Session, now: datetime = None) -> int:
         except Exception:
             logger.exception("Error cleaning up files of job %s", job.id)
     db.commit()
+
+    from .routes.uploads import cleanup_expired_uploads
+    removed = cleanup_expired_uploads(db, now)
+    if removed:
+        logger.info("Removed %d expired upload session(s)", removed)
     return cleaned
 
 

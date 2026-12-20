@@ -63,9 +63,13 @@ def test_expired_token_gives_401_token_expired_on_every_route(app_client, db_ses
     results = []
     for method, path in _auth_routes():
         r = app_client.request(method, _fill(path), headers=headers)
-        ok = r.status_code == 401 and r.json().get("error", {}).get("code") == "token_expired"
-        results.append((method, path, r.status_code, r.json().get("error", {}).get("code") if r.headers.get("content-type", "").startswith("application/json") else None))
-        assert ok, f"{method} {path} -> {r.status_code} {r.text[:200]}"
+        if method == "HEAD":  # a HEAD response has no body: the status and header are all there is
+            assert r.status_code == 401, f"{method} {path} -> {r.status_code}"
+            results.append((method, path, r.status_code, "(no body)"))
+        else:
+            code = r.json().get("error", {}).get("code")
+            assert r.status_code == 401 and code == "token_expired", f"{method} {path} -> {r.status_code} {r.text[:200]}"
+            results.append((method, path, r.status_code, code))
         assert r.headers.get("www-authenticate", "").startswith("Bearer")
     print("\n" + "\n".join(f"{m:6} {p:55} {s} {c}" for m, p, s, c in results))
 

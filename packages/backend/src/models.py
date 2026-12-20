@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, ForeignKey, Text, JSON, Index
+from sqlalchemy import Column, String, Integer, BigInteger, Float, Boolean, DateTime, ForeignKey, Text, JSON, Index
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql.expression import false as sql_false
@@ -54,6 +54,28 @@ class AuthToken(Base):
     expires_at = Column(DateTime, nullable=False)
     used_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class UploadSession(Base):
+    """A resumable upload (issue #19): the client sends the file in chunks at known offsets and
+    can continue after a dropped connection from `offset`. Partial data lives on the API host's
+    disk until POST /uploads/{id}/complete turns it into a job."""
+
+    __tablename__ = "upload_sessions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    # Guest sessions: SHA-256 of the token returned at creation (also becomes the job's token)
+    token_hash = Column(String(64), nullable=True)
+    filename = Column(String(255), nullable=False)
+    file_type = Column(String(50), nullable=False)
+    size = Column(BigInteger, nullable=False)  # declared total size in bytes
+    offset = Column(BigInteger, default=0, nullable=False)  # bytes received so far
+    params = Column(JSON, nullable=False)  # scale, denoise, sharpening, face_enhance_enabled, output_format
+    job_id = Column(UUID(as_uuid=True), nullable=True)  # set once completed (so completing twice is safe)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    expires_at = Column(DateTime, nullable=False, index=True)
 
 
 class RefreshToken(Base):
