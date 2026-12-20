@@ -7,6 +7,8 @@ x-backend: &backend
     context: .
     dockerfile: packages/backend/Dockerfile
   image: upscale-backend:latest
+  # tini as PID 1 reaps processes orphaned when a cancelled job's script is killed
+  init: true
   environment: &backend-env
     DATABASE_URL: postgresql+psycopg://${DB_USER:-upscale}:${DB_PASSWORD:-password}@db:5432/${DB_NAME:-upscale}
     DB_AUTO_CREATE: "false"
