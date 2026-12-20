@@ -21,7 +21,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..errors import ApiError
 from ..ratelimit import limit_by_ip
-from ..models import User, CreditWallet, CreditTransaction, RefreshToken
+from ..models import User, CreditWallet, CreditTransaction, Device, RefreshToken
 from ..schemas import (
     AuthConfigResponse,
     UserRegisterRequest,
@@ -234,6 +234,9 @@ def logout(body: LogoutRequest, db: Session = Depends(get_db)):
         row = db.query(RefreshToken).filter(RefreshToken.token_hash == _hash_refresh(body.refresh_token)).first()
         if row is not None:
             _revoke_family(db, row.family_id)
+            if body.device_token:  # this phone must not get the signed-out account's pushes
+                db.query(Device).filter(Device.token == body.device_token, Device.user_id == row.user_id).delete(
+                    synchronize_session=False)
             db.commit()
 
 

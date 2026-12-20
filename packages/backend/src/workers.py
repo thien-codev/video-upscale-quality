@@ -42,6 +42,9 @@ def publish_job_event(job_id: UUID, event_type: str, progress: int = None, messa
         db.add(event)
         db.commit()
         logger.debug(f"Published job event: {job_id} - {event_type} ({progress}%)")
+        if event_type in ("completed", "failed"):
+            from .push import notify_job_finished
+            notify_job_finished(db, job_id)  # once per job; never raises
     except Exception as e:
         logger.error(f"Failed to publish job event: {e}")
         db.rollback()

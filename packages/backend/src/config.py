@@ -84,6 +84,10 @@ class Settings(BaseSettings):
     signed_url_secret: Optional[str] = None
     signed_url_ttl_seconds: int = 300
 
+    # Live job status over SSE (issue #20)
+    sse_poll_seconds: float = 1.0
+    sse_max_seconds: int = 3600
+
     # Uploads (issue #19)
     upload_session_ttl_hours: int = 24
     upload_chunk_max_mb: int = 64

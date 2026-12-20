@@ -119,6 +119,7 @@ class DeleteAccountRequest(BaseModel):
 
 class LogoutRequest(BaseModel):
     refresh_token: Optional[str] = Field(None, min_length=20, max_length=1000)
+    device_token: Optional[str] = Field(None, max_length=512, description="Push token of this phone: stop pushing to it")
 
 
 class UserResponse(BaseModel):
