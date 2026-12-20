@@ -318,6 +318,38 @@ async def create_job(
         raise HTTPException(status_code=500, detail="Failed to create job")
 
 
+@router.post("/batch")
+async def create_batch(
+    request: Request,
+    files: list[UploadFile] = File(..., description="One or more files; one job is created per file"),
+    scale: int = Form(4),
+    denoise: int = Form(0),
+    sharpening: int = Form(0),
+    face_enhance_enabled: bool = Form(False),
+    output_format: str = Form("png"),
+    db: Session = Depends(get_db),
+):
+    """
+    Upload several files with the same settings. Returns one job per file.
+
+    The number of files is limited by the plan's batch_size_limit (free: 1)
+    -> 403 plan_batch_limit. Concurrent job, resolution and credit limits
+    apply to the whole batch; if any file is rejected, no job is created.
+    """
+    if not files:
+        raise HTTPException(status_code=400, detail="At least one file is required")
+    user_id = _optional_user_id(request)
+    logger.info(f"Batch creation: {len(files)} file(s), scale={scale}, user_id={user_id}")
+    try:
+        jobs = create_jobs(db, user_id, files, scale, denoise, sharpening, face_enhance_enabled, output_format)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error creating batch: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to create jobs")
+    return {"count": len(jobs), "jobs": [ProcessingJobResponse.model_validate(j) for j in jobs]}
+
+
 @router.post("/debug-create", response_model=ProcessingJobResponse)
 async def debug_create_job(db: Session = Depends(get_db)):
     """Debug endpoint to test job creation."""

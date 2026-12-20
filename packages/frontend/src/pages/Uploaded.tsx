@@ -242,11 +242,12 @@ export const Uploaded: React.FC<UploadedProps> = ({
             ref={fileInputRef}
             type="file"
             accept="image/*,video/*"
+            multiple
+            data-testid="add-more-input"
             style={{ display: 'none' }}
             onChange={(e) => {
-              if (e.target.files?.length) {
-                onAddMore(e.target.files[0]);
-              }
+              Array.from(e.target.files || []).forEach((f) => onAddMore(f));
+              e.target.value = '';
             }}
           />
 
@@ -536,7 +537,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
               opacity: isAuthenticated && estimatedCredits > creditsBalance ? 0.6 : 1,
             }}
           >
-            Export
+            {uploadedFiles.length > 1 ? `Export all (${uploadedFiles.length} files)` : 'Export'}
           </button>
         </aside>
       </div>

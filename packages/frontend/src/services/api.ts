@@ -196,6 +196,28 @@ export const jobsAPI = {
     return response.json();
   },
 
+  // Several files with the same settings; the server creates one job per file
+  createBatch: async (files: File[], scale: string = '4x', denoise: number = 40, sharpening: number = 30, faceEnhance: boolean = false, format: string = 'PNG'): Promise<{ count: number; jobs: CreateJobResponse[] }> => {
+    const formData = new FormData();
+    files.forEach((f) => formData.append('files', f));
+    formData.append('scale', scale.replace('x', ''));
+    formData.append('denoise', denoise.toString());
+    formData.append('sharpening', sharpening.toString());
+    formData.append('face_enhance_enabled', faceEnhance ? 'true' : 'false');
+    formData.append('output_format', format.toLowerCase());
+
+    const token = getToken();
+    const response = await fetch(`${API_URL}/jobs/batch`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    if (response.status === 401 && !token) throw new Error(await errorMessage(response, 'Please sign in'));
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Failed to create jobs'));
+    return response.json();
+  },
+
   getJob: async (jobId: string): Promise<Job> => {
     const response = await fetch(`${API_URL}/jobs/${jobId}`, {
       headers: getHeaders(),

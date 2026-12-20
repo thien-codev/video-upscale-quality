@@ -12,6 +12,7 @@ import { Admin } from './pages/Admin';
 import { History } from './pages/History';
 import { theme, globalStyles } from './theme';
 import { jobsAPI, Job, setTokenExpiredHandler } from './services/api';
+import toast, { Toaster } from 'react-hot-toast';
 
 interface UploadedFileData {
   file: File;
@@ -163,6 +164,26 @@ function App() {
       return;
     }
 
+    // Several files: one batch request, one job per file; follow them in History
+    if (state.uploadedFiles.length > 1) {
+      try {
+        const batch = await jobsAPI.createBatch(
+          state.uploadedFiles.map((f) => f.file),
+          state.jobSettings.scale,
+          state.jobSettings.denoise,
+          state.jobSettings.sharpening,
+          state.jobSettings.faceEnhance,
+          state.jobSettings.format
+        );
+        toast.success(`${batch.count} jobs started`);
+        navigate('history');
+      } catch (error) {
+        console.error('Batch error:', error);
+        alert('Error processing files: ' + (error instanceof Error ? error.message : 'Unknown error'));
+      }
+      return;
+    }
+
     try {
       const selectedFile = state.uploadedFiles[state.selectedFileIndex];
 
@@ -307,6 +328,7 @@ function App() {
           }
         `}
       </style>
+      <Toaster position="top-center" />
       {renderPage()}
     </>
   );
