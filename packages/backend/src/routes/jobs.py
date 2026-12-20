@@ -1,8 +1,8 @@
 """Processing job routes."""
 
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Request, Form
-from fastapi.responses import FileResponse
-from uuid import UUID
+from fastapi.responses import FileResponse, StreamingResponse
+from uuid import UUID, uuid4
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
@@ -16,12 +16,22 @@ from ..schemas import ProcessingJobResponse
 from ..config import get_settings
 from ..utils import get_supported_scales as get_scales_for_type, get_target_resolution, get_resolution_suffix
 from ..credits import calculate_job_credits, format_credits_breakdown
+from ..storage import get_storage, input_key, job_prefix
 from sqlalchemy.orm import Session
 from ..workers import process_image_upscale, process_video_upscale
 
 router = APIRouter(prefix="/jobs")
 settings = get_settings()
 logger = logging.getLogger(__name__)
+
+
+def delete_job_files(job: ProcessingJob) -> None:
+    """Remove a job's input and output from storage (also legacy absolute paths)."""
+    storage = get_storage()
+    for key in (job.input_file_path, job.output_file_path):
+        if key:
+            storage.delete(key)
+    storage.delete_prefix(job_prefix(job.id))
 
 
 @router.get("/supported-scales")
@@ -131,15 +141,15 @@ async def create_job(
         detail = "Scale must be 2 (1080p), 3 (2K), or 4 (4K)" if file_type == "video" else "Scale must be 2 (HD), 4 (2K), or 8 (8K)"
         raise HTTPException(status_code=400, detail=detail)
 
+    storage = get_storage()
+    job_id = uuid4()
     try:
-        # Create job directory
-        job_dir = Path(settings.temp_dir)
-        job_dir.mkdir(parents=True, exist_ok=True)
-
-        # Save uploaded file
-        input_file_path = job_dir / f"job_temp_{file.filename}"
-        with open(input_file_path, "wb") as f:
-            f.write(await file.read())
+        # Save the upload under a per-job key (local disk or S3-compatible storage)
+        file.file.seek(0, 2)
+        file_size_bytes = file.file.tell()
+        file.file.seek(0)
+        input_file_path = input_key(job_id, file.filename)
+        storage.save_fileobj(file.file, input_file_path)
 
         # Calculate retention time
         retention_until = datetime.utcnow() + timedelta(hours=settings.file_retention_hours)
@@ -162,7 +172,7 @@ async def create_job(
         logger.info(f"Sharpening slider: {sharpening}")
 
         # Calculate credits required
-        file_size_mb = input_file_path.stat().st_size / (1024 * 1024)
+        file_size_mb = file_size_bytes / (1024 * 1024)
         denoise_enabled = denoise > 0
         sharpening_enabled = sharpening > 0
 
@@ -198,12 +208,13 @@ async def create_job(
             logger.info(f"User has sufficient credits: {available_credits} >= {credits_required}")
 
         job = ProcessingJob(
+            id=job_id,
             user_id=user_id,
             job_type=job_type,
             status="pending",
             input_filename=file.filename,
             input_file_type=file_type,
-            input_file_path=str(input_file_path),
+            input_file_path=input_file_path,
             config={
                 "scale": resolution_map.get(scale, 4),
                 "target_resolution": {2: "1280x720", 3: "2560x1440", 4: "2560x1440"}.get(scale, "2560x1440"),
@@ -273,9 +284,8 @@ async def create_job(
     except Exception as e:
         logger.error(f"Error creating job: {str(e)}", exc_info=True)
         try:
-            if 'input_file_path' in locals():
-                Path(input_file_path).unlink(missing_ok=True)
-        except:
+            storage.delete_prefix(job_prefix(job_id))
+        except Exception:
             pass
         raise HTTPException(status_code=500, detail="Failed to create job")
 
@@ -375,14 +385,12 @@ async def delete_job(
 
     # Delete files
     try:
-        if job.input_file_path:
-            Path(job.input_file_path).unlink(missing_ok=True)
-        if job.output_file_path:
-            Path(job.output_file_path).unlink(missing_ok=True)
+        delete_job_files(job)
     except Exception as e:
         logger.error(f"Failed to delete files for job {job_id}: {e}")
 
-    # Delete from database
+    # Delete from database (keep the credit ledger rows, unlinked from the job)
+    db.query(CreditTransaction).filter(CreditTransaction.job_id == job.id).update({CreditTransaction.job_id: None})
     db.delete(job)
     db.commit()
 
@@ -398,13 +406,8 @@ async def delete_all_jobs(
     deleted_count = 0
     for job in jobs:
         try:
-            # Delete files
-            if job.input_file_path:
-                Path(job.input_file_path).unlink(missing_ok=True)
-            if job.output_file_path:
-                Path(job.output_file_path).unlink(missing_ok=True)
-
-            # Delete from database
+            delete_job_files(job)
+            db.query(CreditTransaction).filter(CreditTransaction.job_id == job.id).update({CreditTransaction.job_id: None})
             db.delete(job)
             deleted_count += 1
         except Exception as e:
@@ -436,18 +439,24 @@ async def download_result(
     if not job.output_file_path:
         raise HTTPException(status_code=404, detail="Output file not found")
 
-    output_path = Path(job.output_file_path)
-    if not output_path.exists():
+    storage = get_storage()
+    key = job.output_file_path
+    if not storage.exists(key):
         raise HTTPException(status_code=404, detail="Output file has been deleted")
 
-    # Stream file from disk with correct filename (URL-encoded for special chars)
-    encoded_filename = quote(output_path.name.encode('utf-8'), safe='')
-    return FileResponse(
-        path=output_path,
-        media_type="application/octet-stream",
-        filename=output_path.name,
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"}
-    )
+    # Correct filename (URL-encoded for special chars)
+    filename = Path(key).name
+    encoded_filename = quote(filename.encode('utf-8'), safe='')
+    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"}
+
+    local_path = storage.local_path(key)
+    if local_path is not None:
+        return FileResponse(path=local_path, media_type="application/octet-stream", filename=filename, headers=headers)
+
+    # Remote object storage: stream through the API so the browser never needs
+    # direct access to the bucket
+    headers["Content-Length"] = str(storage.size(key))
+    return StreamingResponse(storage.iter_bytes(key), media_type="application/octet-stream", headers=headers)
 
 
 @router.get("/credits/wallet")

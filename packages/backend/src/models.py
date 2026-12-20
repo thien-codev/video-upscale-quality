@@ -39,7 +39,7 @@ class User(Base):
 
 
 class ProcessingJob(Base):
-    """Processing job for upscaling/enhancement. Files stored temporarily in /tmp/upscale/jobs/"""
+    """Processing job for upscaling/enhancement. Files live in job storage (local or S3) until retention_until."""
 
     __tablename__ = "processing_jobs"
 
@@ -49,13 +49,13 @@ class ProcessingJob(Base):
     job_type = Column(String(50), nullable=False)  # 'image_upscale', 'video_upscale'
     status = Column(String(50), default="pending", nullable=False, index=True)  # pending, queued, processing, completed, failed
 
-    # Input file (temporary, stored in /tmp/upscale/jobs/{job_id}/)
+    # Input file: storage key jobs/{job_id}/input/{filename} (see storage.py)
     input_filename = Column(String(255), nullable=False)
     input_file_type = Column(String(50), nullable=False)  # 'image' or 'video'
-    input_file_path = Column(String(1024), nullable=False)  # /tmp/upscale/jobs/{job_id}/input.jpg
+    input_file_path = Column(String(1024), nullable=False)
 
-    # Output file (temporary, stored in /tmp/upscale/jobs/{job_id}/)
-    output_file_path = Column(String(1024), nullable=True)  # /tmp/upscale/jobs/{job_id}/output.jpg
+    # Output file: storage key jobs/{job_id}/output/{filename}
+    output_file_path = Column(String(1024), nullable=True)
 
     # Configuration
     config = Column(JSON, nullable=False)  # {'scale': 4, 'denoise_strength': 0.5, ...}
@@ -79,6 +79,7 @@ class ProcessingJob(Base):
 
     # Retention & Auto-cleanup
     retention_until = Column(DateTime, nullable=False)  # Files auto-deleted after this time
+    files_deleted_at = Column(DateTime, nullable=True)  # Set when cleanup removed the files
 
     # Error Handling
     error_message = Column(Text, nullable=True)

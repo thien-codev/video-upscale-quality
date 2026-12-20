@@ -27,5 +27,8 @@ redis>=5.0.1
 Pillow>=10.0.0
 numpy>=1.24.0
 
+# Job storage (S3-compatible backend)
+boto3>=1.34.0
+
 # Utilities
 requests>=2.31.0

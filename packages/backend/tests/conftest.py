@@ -9,6 +9,9 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_DB_DIR}/test.db"
 os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ.pop("GOOGLE_CLIENT_ID", None)
 os.environ.pop("GOOGLE_CLIENT_SECRET", None)
+os.environ["UPSCALE_MODE"] = "cpu"  # tests run the Pillow/FFmpeg scripts, never MLX
+os.environ["TEMP_DIR"] = tempfile.mkdtemp(prefix="upscale-test-jobs-")
+os.environ["STORAGE_BACKEND"] = "local"
 
 import pytest  # noqa: E402
 
@@ -34,3 +37,52 @@ def db_session():
         yield db
     finally:
         db.close()
+
+
+@pytest.fixture()
+def queued(monkeypatch):
+    """Capture jobs sent to Celery instead of needing Redis. Returns the list of job ids."""
+    from src.routes import jobs as jobs_routes
+
+    sent = []
+
+    class _Fake:
+        def __init__(self, name):
+            self.name = name
+
+        def delay(self, job_id):
+            sent.append(job_id)
+
+            class _R:
+                id = f"task-{job_id}"
+            return _R()
+
+        def apply_async(self, args=(), **kw):
+            return self.delay(*args)
+
+    monkeypatch.setattr(jobs_routes, "process_image_upscale", _Fake("image"))
+    monkeypatch.setattr(jobs_routes, "process_video_upscale", _Fake("video"))
+    return sent
+
+
+def make_user(client, username="alice", email=None, password="Secret123"):
+    """Register a user and return auth headers."""
+    r = client.post("/api/v1/auth/register", json={
+        "username": username, "email": email or f"{username}@example.com", "password": password,
+    })
+    assert r.status_code == 201, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+@pytest.fixture()
+def auth_headers(app_client):
+    return make_user(app_client)
+
+
+def png_bytes(size=(32, 24), color=(200, 30, 30)):
+    import io
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, format="PNG")
+    return buf.getvalue()

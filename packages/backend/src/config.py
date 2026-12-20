@@ -56,6 +56,19 @@ class Settings(BaseSettings):
     allowed_video_formats: list[str] = ["mp4", "mov", "mkv", "webm"]
     file_retention_hours: int = 24  # Auto-delete files after 24 hours
 
+    # Job file storage: "local" (files under temp_dir, single host / dev) or
+    # "s3" (any S3-compatible service: AWS S3, MinIO, R2) so API and workers on
+    # different machines share files.
+    storage_backend: str = "local"
+    s3_bucket: Optional[str] = None
+    s3_prefix: str = ""
+    s3_endpoint_url: Optional[str] = None  # e.g. http://minio:9000; empty for AWS
+    s3_region: Optional[str] = None
+    s3_access_key_id: Optional[str] = None
+    s3_secret_access_key: Optional[str] = None
+    # Where workers keep per-job scratch copies (default: system temp dir)
+    worker_scratch_dir: Optional[str] = None
+
     # Processing
     # Repo-level scripts/ folder (packages/backend/src/config.py -> repo root)
     upscale_script_dir: str = str(Path(__file__).resolve().parents[3] / "scripts")

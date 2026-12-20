@@ -1,4 +1,5 @@
-# Full stack: postgres, redis, migrations, API, Celery worker, Celery beat, frontend.
+# Full stack: postgres, redis, MinIO (S3-compatible job storage), migrations,
+# API, Celery worker, Celery beat, frontend.
 #   docker compose up --build
 # API: http://localhost:5001   Frontend: http://localhost:8080
 x-backend: &backend
@@ -16,6 +17,15 @@ x-backend: &backend
     CORS_ORIGINS: '["http://localhost:8080","http://localhost:5173"]'
     FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
     UPSCALE_MODE: ${UPSCALE_MODE:-cpu}
+    # Job files live in S3-compatible storage so API and workers can run on
+    # different hosts. Set STORAGE_BACKEND=local (and share /data/jobs) for a
+    # single-host setup.
+    STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
+    S3_BUCKET: ${S3_BUCKET:-upscale-jobs}
+    S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+    S3_REGION: ${S3_REGION:-us-east-1}
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
     TEMP_DIR: /data/jobs
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     LOG_FORMAT: ${LOG_FORMAT:-json}
@@ -52,6 +62,41 @@ services:
     networks:
       - upscale
 
+  # S3-compatible object storage for job inputs and results
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+    volumes:
+      - minio_data:/data
+    ports:
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - upscale
+
+  # Creates the bucket once, then exits
+  minio-init:
+    image: minio/mc:latest
+    entrypoint: >
+      /bin/sh -c "mc alias set local http://minio:9000 $${MINIO_USER} $${MINIO_PASSWORD}
+      && mc mb --ignore-existing local/$${BUCKET}"
+    environment:
+      MINIO_USER: ${S3_ACCESS_KEY_ID:-minioadmin}
+      MINIO_PASSWORD: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+      BUCKET: ${S3_BUCKET:-upscale-jobs}
+    depends_on:
+      minio:
+        condition: service_healthy
+    networks:
+      - upscale
+
   # Applies the Alembic migrations once, then exits
   migrate:
     <<: *backend
@@ -68,6 +113,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
@@ -79,6 +126,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
@@ -89,6 +138,8 @@ services:
       disable: true
     depends_on:
       migrate:
+        condition: service_completed_successfully
+      minio-init:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
@@ -109,6 +160,7 @@ services:
 volumes:
   postgres_data:
   jobs_data:
+  minio_data:
 
 networks:
   upscale:
