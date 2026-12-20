@@ -15,8 +15,6 @@ def main() -> int:
     missing, total = [], 0
     for path, ops in sorted(spec["paths"].items()):
         for method, op in sorted(ops.items()):
-            if method == "head":  # a HEAD response has no body by definition
-                continue
             total += 1
             ok = False
             for code, resp in op.get("responses", {}).items():

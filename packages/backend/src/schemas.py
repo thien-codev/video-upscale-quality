@@ -216,6 +216,13 @@ class JobCreatedResponse(ProcessingJobResponse):
     access_token: Optional[str] = None
 
 
+class BatchJobsResponse(BaseModel):
+    count: int
+    jobs: list[JobCreatedResponse]
+
+
+
+
 # ============================================================================
 # Billing & Credits Schemas
 # ============================================================================

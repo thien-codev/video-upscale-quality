@@ -12,8 +12,6 @@ def test_every_route_has_a_response_schema(app_client):
     missing = []
     for path, ops in spec["paths"].items():
         for method, op in ops.items():
-            if method == "head":  # no body by definition
-                continue
             ok = False
             for code, resp in op["responses"].items():
                 if code in ("204", "302"):

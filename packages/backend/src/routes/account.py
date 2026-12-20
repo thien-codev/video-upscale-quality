@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..api_models import EmailMessageResponse, MessageResponse
 from ..config import get_settings
 from ..db import get_db
 from ..mailer import send_mail
@@ -81,7 +82,7 @@ def send_verification_email(db: Session, user: User) -> None:
     )
 
 
-@router.post("/password/forgot", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/password/forgot", status_code=status.HTTP_202_ACCEPTED, response_model=MessageResponse)
 def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
     """Email a reset link. Always answers the same way so it can't be used to
     find out which emails have accounts."""
@@ -103,7 +104,7 @@ def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
     return {"message": "If an account exists for that email, a reset link is on its way."}
 
 
-@router.post("/password/reset")
+@router.post("/password/reset", response_model=MessageResponse)
 def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
     """Set a new password with a reset token (single use, expiring)."""
     user = consume_token(db, body.token, PASSWORD_RESET)
@@ -141,7 +142,7 @@ def change_password(
     logger.info("password changed", extra={"user_id": str(user.id)})
 
 
-@router.post("/email/verify")
+@router.post("/email/verify", response_model=EmailMessageResponse)
 def verify_email(body: VerifyEmailRequest, db: Session = Depends(get_db)):
     user = consume_token(db, body.token, EMAIL_VERIFY)
     user.email_verified = True
@@ -149,7 +150,7 @@ def verify_email(body: VerifyEmailRequest, db: Session = Depends(get_db)):
     return {"message": "Your email address is confirmed.", "email": user.email}
 
 
-@router.post("/email/verify/resend", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/email/verify/resend", status_code=status.HTTP_202_ACCEPTED, response_model=MessageResponse)
 def resend_verification(user_id: UUID = Depends(get_current_user), db: Session = Depends(get_db)):
     user = db.query(User).filter(User.id == user_id).first()
     if not user:

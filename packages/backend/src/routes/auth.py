@@ -374,7 +374,8 @@ def get_or_create_google_user(db: Session, claims: dict) -> User:
     return user
 
 
-@google_router.get("/login")
+@google_router.get("/login", status_code=302, response_class=RedirectResponse,
+                   responses={302: {"description": "Redirect to the Google consent screen (or the app deep link)"}})
 def google_login(app_redirect: Optional[str] = None):
     """Start Google sign-in: redirect to Google's consent screen.
 
@@ -408,7 +409,8 @@ def google_login(app_redirect: Optional[str] = None):
     return resp
 
 
-@google_router.get("/callback")
+@google_router.get("/callback", status_code=302, response_class=RedirectResponse,
+                   responses={302: {"description": "Redirect to the web frontend or the app deep link with the tokens"}})
 def google_callback(
     request: Request,
     code: Optional[str] = None,

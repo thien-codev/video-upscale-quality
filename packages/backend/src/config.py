@@ -49,6 +49,44 @@ class Settings(BaseSettings):
     # APP_DEEP_LINKS='["upscale://auth/callback"]'. Empty list = deep links disabled.
     app_deep_links: list[str] = ["upscale://auth/callback"]
 
+    # Native sign-in (issue #15). A Google ID token must be issued to one of these client IDs.
+    google_ios_client_id: Optional[str] = None
+    google_android_client_id: Optional[str] = None
+    google_jwks_url: str = "https://www.googleapis.com/oauth2/v3/certs"
+    # Sign in with Apple: the app's bundle ID(s) and/or Services ID (the token's audience)
+    apple_client_ids: list[str] = []
+    apple_jwks_url: str = "https://appleid.apple.com/auth/keys"
+
+    # In-app purchases (issue #27): App Store Server API and Google Play Developer API
+    apple_iap_bundle_id: Optional[str] = None
+    apple_iap_issuer_id: Optional[str] = None
+    apple_iap_key_id: Optional[str] = None
+    apple_iap_private_key: Optional[str] = None  # the .p8 contents (or set APPLE_IAP_PRIVATE_KEY_PATH)
+    apple_iap_private_key_path: Optional[str] = None
+    apple_iap_environment: str = "sandbox"  # sandbox | production
+    google_play_package_name: Optional[str] = None
+    google_play_service_account_file: Optional[str] = None  # service account JSON path
+    # credits granted per store product id, e.g. {"credits_100": 100, "credits_500": 500}
+    iap_credit_products: dict[str, int] = {"credits_100": 100, "credits_500": 500, "credits_1500": 1500}
+
+    # Push notifications (issue #20)
+    push_backend: str = "log"  # log (dev: only logs) | fcm | apns | both
+    fcm_project_id: Optional[str] = None
+    fcm_service_account_file: Optional[str] = None
+    apns_key_id: Optional[str] = None
+    apns_team_id: Optional[str] = None
+    apns_bundle_id: Optional[str] = None
+    apns_private_key_path: Optional[str] = None
+    apns_use_sandbox: bool = True
+
+    # Signed result URLs (issue #21): HMAC secret (falls back to JWT_SECRET) and lifetime
+    signed_url_secret: Optional[str] = None
+    signed_url_ttl_seconds: int = 300
+
+    # Uploads (issue #19)
+    upload_session_ttl_hours: int = 24
+    upload_chunk_max_mb: int = 64
+
     # CORS
     # Browser origins that may call the API. Set CORS_ORIGINS in production; native apps do not use CORS.
     cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000", "http://localhost:8000", "http://localhost:8080"]
@@ -106,6 +144,13 @@ class Settings(BaseSettings):
     password_reset_token_minutes: int = 60
     email_verify_token_hours: int = 48
 
+    # Mobile app config served at /api/v1/app/config (issue #25). Apps older than
+    # minimum_app_version must show an "update required" screen.
+    minimum_app_version: str = "1.0.0"
+    latest_app_version: str = "1.0.0"
+    ios_store_url: Optional[str] = None
+    android_store_url: Optional[str] = None
+
     # Rate limits (issue #24). Fixed windows per IP or per user.
     rate_limit_enabled: bool = True
     rate_limit_backend: str = "memory"  # memory (one API process) | redis (shared by all workers)
@@ -117,6 +162,11 @@ class Settings(BaseSettings):
 
     # Admin: these emails are treated as admins in addition to users.is_admin
     admin_emails: list[str] = []
+
+    @property
+    def apple_iap_configured(self) -> bool:
+        return bool(self.apple_iap_bundle_id and self.apple_iap_key_id and self.apple_iap_issuer_id
+                    and (self.apple_iap_private_key or self.apple_iap_private_key_path))
 
     class Config:
         env_file = ".env"
