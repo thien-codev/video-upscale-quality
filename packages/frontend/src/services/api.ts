@@ -1,7 +1,11 @@
 import toast from 'react-hot-toast';
 import { FACE_ENHANCE_AVAILABLE } from '../features';
 
-export const API_URL: string = (import.meta as any).env?.VITE_API_URL || 'http://localhost:5001/api/v1';
+// The API base URL comes from one env var, VITE_API_URL, set at build time
+// (e.g. https://api.example.com/api/v1). Without it, `vite dev` talks to the local
+// backend and a production build uses the same origin it was served from.
+export const API_URL: string =
+  (import.meta as any).env.VITE_API_URL || ((import.meta as any).env.DEV ? 'http://localhost:5001/api/v1' : '/api/v1');
 
 export interface LoginResponse {
   access_token: string;

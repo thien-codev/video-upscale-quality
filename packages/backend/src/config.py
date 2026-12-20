@@ -44,9 +44,14 @@ class Settings(BaseSettings):
     google_client_secret: Optional[str] = None
     google_redirect_uri: str = "http://localhost:5001/auth/google/callback"
     frontend_url: str = "http://localhost:5173"
+    # Mobile apps can receive the sign-in result on a custom-scheme deep link. Only exact
+    # URIs listed here are allowed as `app_redirect` (anything else is rejected), e.g.
+    # APP_DEEP_LINKS='["upscale://auth/callback"]'. Empty list = deep links disabled.
+    app_deep_links: list[str] = ["upscale://auth/callback"]
 
     # CORS
-    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000", "http://localhost:8000", "http://localhost:8080", "file://"]
+    # Browser origins that may call the API. Set CORS_ORIGINS in production; native apps do not use CORS.
+    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000", "http://localhost:8000", "http://localhost:8080"]
     cors_credentials: bool = True
     cors_methods: list[str] = ["*"]
     cors_headers: list[str] = ["*"]
