@@ -18,6 +18,7 @@ from ..security import get_current_user, get_optional_user, safe_equal
 from ..models import ProcessingJob, CreditWallet, CreditTransaction
 from ..schemas import ProcessingJobResponse, JobCreatedResponse, JobPage, TransactionPage
 from ..pagination import paginate, DEFAULT_LIMIT, MAX_LIMIT
+from ..ratelimit import enforce_job_creation
 from ..config import get_settings
 from ..utils import get_supported_scales as get_scales_for_type, get_target_resolution, get_resolution_suffix
 from ..credits import FACE_ENHANCE_AVAILABLE, calculate_job_credits, format_credits_breakdown
@@ -408,6 +409,7 @@ async def create_job(
     plan_resolution_limit (403), concurrent_job_limit (429).
     """
     logger.info(f"Job creation: scale={scale}, denoise={denoise}, sharpening={sharpening}, user_id={user_id}")
+    enforce_job_creation(request, user_id, 1)
     try:
         return _created(create_jobs(db, user_id, [file], scale, denoise, sharpening, face_enhance_enabled, output_format,
                                     idempotency_key)[0])
@@ -441,6 +443,7 @@ async def create_batch(
     if not files:
         raise HTTPException(status_code=400, detail="At least one file is required")
     logger.info(f"Batch creation: {len(files)} file(s), scale={scale}, user_id={user_id}")
+    enforce_job_creation(request, user_id, len(files))
     try:
         jobs = create_jobs(db, user_id, files, scale, denoise, sharpening, face_enhance_enabled, output_format,
                            idempotency_key)

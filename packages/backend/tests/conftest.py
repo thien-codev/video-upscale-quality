@@ -12,6 +12,7 @@ os.environ.pop("GOOGLE_CLIENT_SECRET", None)
 os.environ["UPSCALE_MODE"] = "cpu"  # tests run the Pillow/FFmpeg scripts, never MLX
 os.environ["TEMP_DIR"] = tempfile.mkdtemp(prefix="upscale-test-jobs-")
 os.environ["STORAGE_BACKEND"] = "local"
+os.environ["RATE_LIMIT_ENABLED"] = "false"  # limits have their own tests (test_rate_limits.py)
 os.environ["EMAIL_BACKEND"] = "memory"  # fake mailer: messages land in src.mailer.outbox
 
 import pytest  # noqa: E402

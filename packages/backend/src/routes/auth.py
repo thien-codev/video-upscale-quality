@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import get_db
 from ..errors import ApiError
+from ..ratelimit import limit_by_ip
 from ..models import User, CreditWallet, CreditTransaction, RefreshToken
 from ..schemas import (
     AuthConfigResponse,
@@ -115,7 +116,8 @@ def auth_config():
     return AuthConfigResponse(google=bool(settings.google_client_id and settings.google_client_secret))
 
 
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
 def register(request: UserRegisterRequest, db: Session = Depends(get_db)):
     """
     Register a new user with username, email and password.
@@ -151,7 +153,8 @@ def register(request: UserRegisterRequest, db: Session = Depends(get_db)):
     return _token_response(db, user)
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=TokenResponse,
+             dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
 def login(request: UserLoginRequest, db: Session = Depends(get_db)):
     """Login with username (or email) and password. Returns a JWT access token."""
     ident = request.identifier.lower()
@@ -190,7 +193,8 @@ def get_current_user_profile(
     return profile
 
 
-@router.post("/refresh", response_model=TokenResponse)
+@router.post("/refresh", response_model=TokenResponse,
+             dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
 def refresh_tokens(body: RefreshRequest, db: Session = Depends(get_db)):
     """Exchange a refresh token for a new access + refresh pair. The old refresh
     token stops working at once. Reusing an old one revokes its whole family

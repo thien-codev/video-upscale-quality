@@ -101,6 +101,15 @@ class Settings(BaseSettings):
     password_reset_token_minutes: int = 60
     email_verify_token_hours: int = 48
 
+    # Rate limits (issue #24). Fixed windows per IP or per user.
+    rate_limit_enabled: bool = True
+    rate_limit_backend: str = "memory"  # memory (one API process) | redis (shared by all workers)
+    trust_proxy_headers: bool = False  # True only behind a proxy that sets X-Forwarded-For
+    rate_limit_auth_per_minute: int = 10  # login, register, refresh, per IP
+    rate_limit_jobs_per_minute_ip: int = 20  # job creation, per IP
+    rate_limit_jobs_per_minute_user: int = 30  # job creation, per signed-in user
+    guest_jobs_per_day: int = 5  # anonymous jobs per IP per UTC day
+
     # Admin: these emails are treated as admins in addition to users.is_admin
     admin_emails: list[str] = []
 
