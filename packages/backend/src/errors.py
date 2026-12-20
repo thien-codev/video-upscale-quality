@@ -5,7 +5,7 @@ Every error body is:
     {"error": {"code": "insufficient_credits", "message": "...", "details": {...}}}
 
 `code` is a stable machine code the apps switch on; `message` is safe to show;
-`details` is an object with extra fields (limits, balances; `fields` for validation errors) or null.
+`details` carries extra fields (limits, balances, validation errors) or null.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ DEFAULT_CODES = {
 class ErrorBody(BaseModel):
     code: str
     message: str
-    details: Optional[dict[str, Any]] = None  # always an object (or null) so typed clients can model it
+    details: Optional[Any] = None
 
 
 class ErrorResponse(BaseModel):
@@ -78,7 +78,7 @@ def error_payload(status_code: int, detail: Any) -> dict:
     elif isinstance(detail, str):
         message = detail
     elif detail is not None:
-        details = {"value": detail}
+        details = detail
     if not message:
         message = code.replace("_", " ").capitalize()
     return {"error": {"code": code, "message": str(message), "details": details}}
@@ -118,7 +118,7 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
         errors = exc.errors()
-        return error_response(422, "validation_error", _validation_message(errors), {"fields": _jsonable_errors(errors)})
+        return error_response(422, "validation_error", _validation_message(errors), _jsonable_errors(errors))
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):

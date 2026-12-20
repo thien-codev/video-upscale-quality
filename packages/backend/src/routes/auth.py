@@ -1,13 +1,11 @@
 """Authentication routes: username/password and Google sign-in."""
 
-import hashlib
 import logging
 import secrets
 import time
-from datetime import datetime, timedelta
 from typing import Optional
 from urllib.parse import urlencode
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -20,19 +18,13 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import get_db
 from ..errors import ApiError
-from ..ratelimit import limit_by_ip
-from ..models import User, CreditWallet, CreditTransaction, Device, RefreshToken
-from ..oidc import APPLE_ISSUER, GOOGLE_ISSUERS as OIDC_GOOGLE_ISSUERS, verify_id_token
+from ..models import User, CreditWallet, CreditTransaction
 from ..schemas import (
     AuthConfigResponse,
     UserRegisterRequest,
     UserLoginRequest,
     TokenResponse,
     UserResponse,
-    RefreshRequest,
-    LogoutRequest,
-    GoogleTokenRequest,
-    AppleSignInRequest,
 )
 from ..security import hash_password, verify_password, create_access_token, get_current_user, is_admin_user
 
@@ -49,47 +41,15 @@ GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_ISSUERS = {"https://accounts.google.com", "accounts.google.com"}
 OAUTH_STATE_COOKIE = "google_oauth_state"
-OAUTH_APP_REDIRECT_COOKIE = "google_oauth_app_redirect"
 
 
-def _token_response(db: Session, user: User, family_id: Optional[UUID] = None) -> TokenResponse:
-    """A new access + refresh token pair. A refresh token starts a new family unless
-    one is given (rotation keeps the family)."""
+def _token_response(user: User) -> TokenResponse:
     settings = get_settings()
-    refresh, _ = issue_refresh_token(db, user.id, family_id)
-    db.commit()
     return TokenResponse(
         access_token=create_access_token(user.id),
         token_type="bearer",
-        expires_in=settings.jwt_access_minutes * 60,
-        refresh_token=refresh,
-        refresh_expires_in=settings.refresh_token_days * 86400,
+        expires_in=settings.jwt_expiry_hours * 3600,
     )
-
-
-def _hash_refresh(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-def issue_refresh_token(db: Session, user_id: UUID, family_id: Optional[UUID] = None) -> tuple[str, RefreshToken]:
-    """Create a refresh token row (only its hash is stored). The caller commits."""
-    settings = get_settings()
-    token = secrets.token_urlsafe(32)
-    row = RefreshToken(
-        user_id=user_id,
-        family_id=family_id or uuid4(),
-        token_hash=_hash_refresh(token),
-        expires_at=datetime.utcnow() + timedelta(days=settings.refresh_token_days),
-    )
-    db.add(row)
-    db.flush()
-    return token, row
-
-
-def _revoke_family(db: Session, family_id: UUID) -> None:
-    db.query(RefreshToken).filter(
-        RefreshToken.family_id == family_id, RefreshToken.revoked_at.is_(None)
-    ).update({RefreshToken.revoked_at: datetime.utcnow()}, synchronize_session=False)
 
 
 def _grant_welcome_credits(db: Session, user: User) -> None:
@@ -120,8 +80,7 @@ def auth_config():
     return AuthConfigResponse(google=bool(settings.google_client_id and settings.google_client_secret))
 
 
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED,
-             dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 def register(request: UserRegisterRequest, db: Session = Depends(get_db)):
     """
     Register a new user with username, email and password.
@@ -154,11 +113,10 @@ def register(request: UserRegisterRequest, db: Session = Depends(get_db)):
     except Exception:
         logger.exception("Could not send the verification email")
 
-    return _token_response(db, user)
+    return _token_response(user)
 
 
-@router.post("/login", response_model=TokenResponse,
-             dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
+@router.post("/login", response_model=TokenResponse)
 def login(request: UserLoginRequest, db: Session = Depends(get_db)):
     """Login with username (or email) and password. Returns a JWT access token."""
     ident = request.identifier.lower()
@@ -175,85 +133,7 @@ def login(request: UserLoginRequest, db: Session = Depends(get_db)):
     if not user.is_active:
         raise ApiError(403, "account_disabled", "User account is disabled")
 
-    return _token_response(db, user)
-
-
-def get_or_create_apple_user(db: Session, claims: dict, first_name: Optional[str] = None,
-                             last_name: Optional[str] = None) -> User:
-    """Find the user by Apple subject; else link to an account with the same verified email; else
-    create one. Apple's private relay address (xxx@privaterelay.appleid.com) is a real inbox that
-    forwards to the person, so it is stored as the account email like any other."""
-    sub = str(claims["sub"])
-    email = (claims.get("email") or "").lower() or None
-    email_verified = claims.get("email_verified") in (True, "true")
-
-    user = db.query(User).filter(User.apple_sub == sub).first()
-    if user:
-        return user  # later tokens may carry no email at all
-
-    if email is None:
-        raise ApiError(400, "email_missing", "Apple did not share an email address for this sign-in. "
-                       "Remove the app under Settings > Apple ID > Sign in with Apple and try again.")
-    existing = db.query(User).filter(func.lower(User.email) == email).first()
-    if existing:
-        if not email_verified:
-            raise ApiError(403, "email_not_verified", "Your Apple email is not verified")
-        existing.apple_sub = sub
-        existing.email_verified = True
-        db.commit()
-        return existing
-
-    name = "".join(c for c in f"{first_name or ''}{last_name or ''}" if c.isalnum())
-    user = User(
-        email=email,
-        username=_unique_username(db, f"{name}@x" if name else email),
-        password_hash=None,
-        apple_sub=sub,
-        auth_provider="apple",
-        email_verified=email_verified,
-    )
-    db.add(user)
-    db.flush()
-    _grant_welcome_credits(db, user)
-    db.commit()
-    db.refresh(user)
-    return user
-
-
-def _sign_in_response(db: Session, user: User) -> TokenResponse:
-    if not user.is_active:
-        raise ApiError(403, "account_disabled", "User account is disabled")
-    return _token_response(db, user)
-
-
-@router.post("/google/token", response_model=TokenResponse,
-             dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
-def google_native_sign_in(body: GoogleTokenRequest, db: Session = Depends(get_db)):
-    """Sign in with the ID token from the Google Sign-In SDK (iOS or Android). The signature is checked
-    against Google's keys and the token must have been issued to one of this app's client IDs."""
-    settings = get_settings()
-    claims = verify_id_token(
-        body.id_token, jwks_url=settings.google_jwks_url, issuers=OIDC_GOOGLE_ISSUERS, nonce=body.nonce,
-        audiences=[settings.google_client_id, settings.google_ios_client_id, settings.google_android_client_id])
-    if not claims.get("email"):
-        raise ApiError(400, "email_missing", "Google did not share an email address")
-    try:
-        user = get_or_create_google_user(db, claims)
-    except PermissionError:
-        raise ApiError(403, "email_not_verified", "Your Google email is not verified")
-    return _sign_in_response(db, user)
-
-
-@router.post("/apple", response_model=TokenResponse,
-             dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
-def apple_sign_in(body: AppleSignInRequest, db: Session = Depends(get_db)):
-    """Sign in with the identity token from Sign in with Apple. Required by the App Store when the
-    app offers other social sign-in. Verified against Apple's keys; audience must be APPLE_CLIENT_IDS."""
-    settings = get_settings()
-    claims = verify_id_token(body.identity_token, jwks_url=settings.apple_jwks_url, issuers=(APPLE_ISSUER,),
-                             audiences=settings.apple_client_ids, nonce=body.nonce)
-    user = get_or_create_apple_user(db, claims, body.first_name, body.last_name)
-    return _sign_in_response(db, user)
+    return _token_response(user)
 
 
 @router.get("/me", response_model=UserResponse)
@@ -267,67 +147,18 @@ def get_current_user_profile(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     profile = UserResponse.model_validate(user)
     profile.is_admin = is_admin_user(user)
-    wallet = db.query(CreditWallet).filter(CreditWallet.user_id == user.id).first()
-    if wallet:
-        profile.subscription_credits = wallet.subscription_credits
-        profile.purchased_credits = wallet.purchased_credits
-        profile.total_credits = wallet.total_credits
     return profile
 
 
-@router.post("/refresh", response_model=TokenResponse,
-             dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
-def refresh_tokens(body: RefreshRequest, db: Session = Depends(get_db)):
-    """Exchange a refresh token for a new access + refresh pair. The old refresh
-    token stops working at once. Reusing an old one revokes its whole family
-    (every device that got it must sign in again)."""
-    row = db.query(RefreshToken).filter(RefreshToken.token_hash == _hash_refresh(body.refresh_token)).first()
-    if row is None:
-        raise ApiError(401, "invalid_refresh_token", "This sign-in has ended. Please sign in again.")
-    if row.used_at is not None or row.revoked_at is not None:
-        _revoke_family(db, row.family_id)
-        db.commit()
-        logger.warning("refresh token reuse detected; family revoked", extra={"user_id": str(row.user_id)})
-        raise ApiError(401, "refresh_token_reused", "This sign-in has ended. Please sign in again.")
-    if row.expires_at < datetime.utcnow():
-        raise ApiError(401, "refresh_token_expired", "This sign-in has expired. Please sign in again.")
-
-    # Claim the token atomically so two concurrent refreshes cannot both succeed
-    claimed = db.query(RefreshToken).filter(
-        RefreshToken.id == row.id, RefreshToken.used_at.is_(None), RefreshToken.revoked_at.is_(None)
-    ).update({RefreshToken.used_at: datetime.utcnow()}, synchronize_session=False)
-    if not claimed:
-        db.rollback()
-        raise ApiError(401, "refresh_token_reused", "This sign-in has ended. Please sign in again.")
-
-    user = db.query(User).filter(User.id == row.user_id).first()
-    if user is None or not user.is_active:
-        db.commit()
-        raise ApiError(401, "invalid_refresh_token", "This sign-in has ended. Please sign in again.")
-    return _token_response(db, user, family_id=row.family_id)
-
-
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(body: LogoutRequest, db: Session = Depends(get_db)):
-    """Sign out this device: its refresh token (and every token rotated from it) stops
-    working. Idempotent: an unknown or missing token still returns 204."""
-    if body.refresh_token:
-        row = db.query(RefreshToken).filter(RefreshToken.token_hash == _hash_refresh(body.refresh_token)).first()
-        if row is not None:
-            _revoke_family(db, row.family_id)
-            if body.device_token:  # this phone must not get the signed-out account's pushes
-                db.query(Device).filter(Device.token == body.device_token, Device.user_id == row.user_id).delete(
-                    synchronize_session=False)
-            db.commit()
+async def logout(user_id: UUID = Depends(get_current_user)):
+    """
+    Logout user.
 
-
-@router.post("/logout/all", status_code=status.HTTP_204_NO_CONTENT)
-def logout_all(user_id: UUID = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Sign out every device: revoke all refresh tokens of the account."""
-    db.query(RefreshToken).filter(
-        RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None)
-    ).update({RefreshToken.revoked_at: datetime.utcnow()}, synchronize_session=False)
-    db.commit()
+    JWT tokens are stateless; this endpoint is mainly for frontend cleanup.
+    """
+    # TODO: Implement token blacklist in Redis for immediate logout
+    pass
 
 
 # ---------------------------------------------------------------------------
@@ -344,20 +175,12 @@ def _require_google_config():
     return settings
 
 
-def _frontend_redirect(fragment: dict, app_redirect: Optional[str] = None) -> RedirectResponse:
-    """Send the browser back to the frontend, or to the mobile app's deep link when the
-    sign-in was started with `app_redirect`. Web: data goes in the URL fragment so it never
-    reaches server logs. Deep link: data goes in the query (a custom scheme is never sent
-    to a server, and Android can drop fragments)."""
+def _frontend_redirect(fragment: dict) -> RedirectResponse:
+    """Send the browser back to the frontend. Data goes in the URL fragment so it
+    never reaches server logs."""
     settings = get_settings()
-    if app_redirect and app_redirect in settings.app_deep_links:
-        sep = "&" if "?" in app_redirect else "?"
-        location = f"{app_redirect}{sep}{urlencode(fragment)}"
-    else:
-        location = f"{settings.frontend_url}/#{urlencode(fragment)}"
-    resp = RedirectResponse(location, status_code=status.HTTP_302_FOUND)
+    resp = RedirectResponse(f"{settings.frontend_url}/#{urlencode(fragment)}", status_code=status.HTTP_302_FOUND)
     resp.delete_cookie(OAUTH_STATE_COOKIE, path="/auth/google")
-    resp.delete_cookie(OAUTH_APP_REDIRECT_COOKIE, path="/auth/google")
     return resp
 
 
@@ -458,16 +281,10 @@ def get_or_create_google_user(db: Session, claims: dict) -> User:
     return user
 
 
-@google_router.get("/login", status_code=302, response_class=RedirectResponse,
-                   responses={302: {"description": "Redirect to the Google consent screen (or the app deep link)"}})
-def google_login(app_redirect: Optional[str] = None):
-    """Start Google sign-in: redirect to Google's consent screen.
-
-    Mobile apps pass `app_redirect` (an exact URI from APP_DEEP_LINKS, e.g.
-    upscale://auth/callback) to get the tokens on a deep link instead of the web frontend."""
+@google_router.get("/login")
+def google_login():
+    """Start Google sign-in: redirect to Google's consent screen."""
     settings = _require_google_config()
-    if app_redirect is not None and app_redirect not in settings.app_deep_links:
-        raise ApiError(400, "invalid_redirect", "This app redirect is not allowed")
     state = secrets.token_urlsafe(32)
     params = {
         "client_id": settings.google_client_id,
@@ -487,14 +304,10 @@ def google_login(app_redirect: Optional[str] = None):
         secure=settings.google_redirect_uri.startswith("https://"),
         path="/auth/google",
     )
-    if app_redirect:
-        resp.set_cookie(OAUTH_APP_REDIRECT_COOKIE, app_redirect, max_age=600, httponly=True, samesite="lax",
-                        secure=settings.google_redirect_uri.startswith("https://"), path="/auth/google")
     return resp
 
 
-@google_router.get("/callback", status_code=302, response_class=RedirectResponse,
-                   responses={302: {"description": "Redirect to the web frontend or the app deep link with the tokens"}})
+@google_router.get("/callback")
 def google_callback(
     request: Request,
     code: Optional[str] = None,
@@ -505,31 +318,29 @@ def google_callback(
     """Google redirects here. Verify state, exchange the code, save/link the user,
     and send the browser back to the frontend with an access token."""
     settings = _require_google_config()
-    app_redirect = request.cookies.get(OAUTH_APP_REDIRECT_COOKIE)
 
     if error:
-        return _frontend_redirect({"auth_error": f"Google sign-in was cancelled ({error})"}, app_redirect)
+        return _frontend_redirect({"auth_error": f"Google sign-in was cancelled ({error})"})
 
     expected_state = request.cookies.get(OAUTH_STATE_COOKIE)
     if not state or not expected_state or not secrets.compare_digest(state, expected_state):
-        return _frontend_redirect({"auth_error": "Google sign-in failed: invalid state. Please try again."}, app_redirect)
+        return _frontend_redirect({"auth_error": "Google sign-in failed: invalid state. Please try again."})
     if not code:
-        return _frontend_redirect({"auth_error": "Google sign-in failed: missing code."}, app_redirect)
+        return _frontend_redirect({"auth_error": "Google sign-in failed: missing code."})
 
     try:
         claims = _exchange_code_for_claims(code, settings)
     except (ValueError, requests.RequestException) as e:
         logger.warning("Google sign-in failed: %s", e)
-        return _frontend_redirect({"auth_error": "Google sign-in failed. Please try again."}, app_redirect)
+        return _frontend_redirect({"auth_error": "Google sign-in failed. Please try again."})
 
     try:
         user = get_or_create_google_user(db, claims)
     except PermissionError:
-        return _frontend_redirect({"auth_error": "Your Google email is not verified."}, app_redirect)
+        return _frontend_redirect({"auth_error": "Your Google email is not verified."})
 
     if not user.is_active:
-        return _frontend_redirect({"auth_error": "User account is disabled"}, app_redirect)
+        return _frontend_redirect({"auth_error": "User account is disabled"})
 
-    token = _token_response(db, user)
-    return _frontend_redirect({"access_token": token.access_token, "expires_in": token.expires_in,
-                               "refresh_token": token.refresh_token}, app_redirect)
+    token = _token_response(user)
+    return _frontend_redirect({"access_token": token.access_token, "expires_in": token.expires_in})

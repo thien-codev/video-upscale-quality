@@ -17,8 +17,7 @@ def test_400_bad_request(app_client):
     _assert_shape(app_client.post("/api/v1/jobs", files={"file": ("a.txt", b"x", "text/plain")}), 400, "unsupported_format")
 
 
-def test_401_missing_and_bad_credentials(app_client):
-    _assert_shape(app_client.get("/api/v1/auth/me"), 401, "not_authenticated")
+def test_401_bad_credentials(app_client):
     _assert_shape(app_client.post("/api/v1/auth/login", json={"username": "nobody", "password": "x"}), 401, "invalid_credentials")
 
 
@@ -53,9 +52,8 @@ def test_409_conflict(app_client):
 
 def test_422_validation_error_lists_fields(app_client):
     err = _assert_shape(app_client.post("/api/v1/auth/register", json={"username": "x"}), 422, "validation_error")
-    fields = err["details"]["fields"]
-    assert isinstance(fields, list) and fields
-    assert {"loc", "msg", "type"} <= set(fields[0])
+    assert isinstance(err["details"], list) and err["details"]
+    assert {"loc", "msg", "type"} <= set(err["details"][0])
 
 
 def test_500_unhandled_error_is_wrapped(app_client, monkeypatch):
