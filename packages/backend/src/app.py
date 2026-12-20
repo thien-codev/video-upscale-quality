@@ -97,11 +97,12 @@ def create_app() -> FastAPI:
         return {"status": "ok", "version": settings.app_version}
 
     # Import and include routers
-    from .routes import auth, account, jobs, admin, billing, app_config
+    from .routes import auth, account, jobs, results, admin, billing, app_config
 
     app.include_router(auth.router, prefix="/api/v1", tags=["auth"], responses=ERROR_RESPONSES)
     app.include_router(account.router, prefix="/api/v1", tags=["auth"], responses=ERROR_RESPONSES)
     app.include_router(jobs.router, prefix="/api/v1", tags=["jobs"], responses=ERROR_RESPONSES)
+    app.include_router(results.router, prefix="/api/v1", tags=["jobs"], responses=ERROR_RESPONSES)
     app.include_router(admin.router, prefix="/api/v1", tags=["admin"], responses=ERROR_RESPONSES)
     app.include_router(billing.router, prefix="/api/v1", tags=["billing"], responses=ERROR_RESPONSES)
     app.include_router(app_config.router, prefix="/api/v1", tags=["app"], responses=ERROR_RESPONSES)
