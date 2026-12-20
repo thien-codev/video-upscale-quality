@@ -111,6 +111,23 @@ class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=20, max_length=1000)
 
 
+class GoogleTokenRequest(BaseModel):
+    """ID token from the Google Sign-In SDK on iOS or Android."""
+
+    id_token: str = Field(min_length=20, max_length=8192)
+    nonce: Optional[str] = Field(None, max_length=256)
+
+
+class AppleSignInRequest(BaseModel):
+    """Identity token from Sign in with Apple. Apple sends the name only to the app on the
+    first sign-in, so the app forwards it."""
+
+    identity_token: str = Field(min_length=20, max_length=8192)
+    nonce: Optional[str] = Field(None, max_length=256)
+    first_name: Optional[str] = Field(None, max_length=100)
+    last_name: Optional[str] = Field(None, max_length=100)
+
+
 class DeleteAccountRequest(BaseModel):
     """Password accounts confirm with their password; Google/Apple accounts send nothing."""
 

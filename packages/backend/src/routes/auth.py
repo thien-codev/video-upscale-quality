@@ -22,6 +22,7 @@ from ..db import get_db
 from ..errors import ApiError
 from ..ratelimit import limit_by_ip
 from ..models import User, CreditWallet, CreditTransaction, Device, RefreshToken
+from ..oidc import APPLE_ISSUER, GOOGLE_ISSUERS as OIDC_GOOGLE_ISSUERS, verify_id_token
 from ..schemas import (
     AuthConfigResponse,
     UserRegisterRequest,
@@ -30,6 +31,8 @@ from ..schemas import (
     UserResponse,
     RefreshRequest,
     LogoutRequest,
+    GoogleTokenRequest,
+    AppleSignInRequest,
 )
 from ..security import hash_password, verify_password, create_access_token, get_current_user, is_admin_user
 
@@ -173,6 +176,84 @@ def login(request: UserLoginRequest, db: Session = Depends(get_db)):
         raise ApiError(403, "account_disabled", "User account is disabled")
 
     return _token_response(db, user)
+
+
+def get_or_create_apple_user(db: Session, claims: dict, first_name: Optional[str] = None,
+                             last_name: Optional[str] = None) -> User:
+    """Find the user by Apple subject; else link to an account with the same verified email; else
+    create one. Apple's private relay address (xxx@privaterelay.appleid.com) is a real inbox that
+    forwards to the person, so it is stored as the account email like any other."""
+    sub = str(claims["sub"])
+    email = (claims.get("email") or "").lower() or None
+    email_verified = claims.get("email_verified") in (True, "true")
+
+    user = db.query(User).filter(User.apple_sub == sub).first()
+    if user:
+        return user  # later tokens may carry no email at all
+
+    if email is None:
+        raise ApiError(400, "email_missing", "Apple did not share an email address for this sign-in. "
+                       "Remove the app under Settings > Apple ID > Sign in with Apple and try again.")
+    existing = db.query(User).filter(func.lower(User.email) == email).first()
+    if existing:
+        if not email_verified:
+            raise ApiError(403, "email_not_verified", "Your Apple email is not verified")
+        existing.apple_sub = sub
+        existing.email_verified = True
+        db.commit()
+        return existing
+
+    name = "".join(c for c in f"{first_name or ''}{last_name or ''}" if c.isalnum())
+    user = User(
+        email=email,
+        username=_unique_username(db, f"{name}@x" if name else email),
+        password_hash=None,
+        apple_sub=sub,
+        auth_provider="apple",
+        email_verified=email_verified,
+    )
+    db.add(user)
+    db.flush()
+    _grant_welcome_credits(db, user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def _sign_in_response(db: Session, user: User) -> TokenResponse:
+    if not user.is_active:
+        raise ApiError(403, "account_disabled", "User account is disabled")
+    return _token_response(db, user)
+
+
+@router.post("/google/token", response_model=TokenResponse,
+             dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
+def google_native_sign_in(body: GoogleTokenRequest, db: Session = Depends(get_db)):
+    """Sign in with the ID token from the Google Sign-In SDK (iOS or Android). The signature is checked
+    against Google's keys and the token must have been issued to one of this app's client IDs."""
+    settings = get_settings()
+    claims = verify_id_token(
+        body.id_token, jwks_url=settings.google_jwks_url, issuers=OIDC_GOOGLE_ISSUERS, nonce=body.nonce,
+        audiences=[settings.google_client_id, settings.google_ios_client_id, settings.google_android_client_id])
+    if not claims.get("email"):
+        raise ApiError(400, "email_missing", "Google did not share an email address")
+    try:
+        user = get_or_create_google_user(db, claims)
+    except PermissionError:
+        raise ApiError(403, "email_not_verified", "Your Google email is not verified")
+    return _sign_in_response(db, user)
+
+
+@router.post("/apple", response_model=TokenResponse,
+             dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
+def apple_sign_in(body: AppleSignInRequest, db: Session = Depends(get_db)):
+    """Sign in with the identity token from Sign in with Apple. Required by the App Store when the
+    app offers other social sign-in. Verified against Apple's keys; audience must be APPLE_CLIENT_IDS."""
+    settings = get_settings()
+    claims = verify_id_token(body.identity_token, jwks_url=settings.apple_jwks_url, issuers=(APPLE_ISSUER,),
+                             audiences=settings.apple_client_ids, nonce=body.nonce)
+    user = get_or_create_apple_user(db, claims, body.first_name, body.last_name)
+    return _sign_in_response(db, user)
 
 
 @router.get("/me", response_model=UserResponse)
