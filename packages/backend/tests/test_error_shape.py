@@ -17,7 +17,8 @@ def test_400_bad_request(app_client):
     _assert_shape(app_client.post("/api/v1/jobs", files={"file": ("a.txt", b"x", "text/plain")}), 400, "unsupported_format")
 
 
-def test_401_bad_credentials(app_client):
+def test_401_missing_and_bad_credentials(app_client):
+    _assert_shape(app_client.get("/api/v1/auth/me"), 401, "not_authenticated")
     _assert_shape(app_client.post("/api/v1/auth/login", json={"username": "nobody", "password": "x"}), 401, "invalid_credentials")
 
 
