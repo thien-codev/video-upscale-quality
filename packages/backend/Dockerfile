@@ -28,7 +28,7 @@ RUN --mount=type=secret,id=ca_cert,required=false \
 COPY scripts /app/scripts
 COPY packages/backend /app/packages/backend
 
-RUN useradd --create-home --uid 1000 app && mkdir -p /data/jobs && chown -R app /data /app
+RUN useradd --create-home --uid 10001 app && mkdir -p /data/jobs && chown -R app /data /app
 USER app
 
 EXPOSE 5000
