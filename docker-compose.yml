@@ -33,6 +33,13 @@ x-backend: &backend
     # Payments (Stripe test or live keys; checkout returns 503 until set)
     STRIPE_API_KEY: ${STRIPE_API_KEY:-}
     STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    # Password reset / email confirmation mail (console = written to the API log)
+    EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
+    EMAIL_FROM: ${EMAIL_FROM:-AI Media Studio <no-reply@localhost>}
+    SMTP_HOST: ${SMTP_HOST:-}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_USERNAME: ${SMTP_USERNAME:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
   volumes:
     - jobs_data:/data/jobs
   networks:

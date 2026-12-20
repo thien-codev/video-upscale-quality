@@ -3,12 +3,13 @@ import { Header, Button } from '../components';
 import { theme } from '../theme';
 import toast from 'react-hot-toast';
 import { API_URL } from '../services/api';
+import { AccountSecurity } from '../components/AccountSecurity';
 
 interface SettingsProps {
   onNavigate: (page: string) => void;
   isAuthenticated?: boolean;
   onLogout?: () => void;
-  user?: { username: string; email: string } | null;
+  user?: { username: string; email: string; email_verified?: boolean; auth_provider?: string } | null;
 }
 
 export const Settings: React.FC<SettingsProps> = ({
@@ -105,6 +106,8 @@ export const Settings: React.FC<SettingsProps> = ({
         <h1 style={{ marginBottom: theme.spacing.lg, fontSize: '28px', fontWeight: 600 }}>
           ⚙️ Settings
         </h1>
+
+        {isAuthenticated && <AccountSecurity user={user} />}
 
         {/* Upscale Mode Selection */}
         <div

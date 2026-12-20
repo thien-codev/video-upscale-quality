@@ -7,9 +7,11 @@ interface SignInProps {
   onNavigate: (page: string) => void;
   onLogin: () => void;
   initialError?: string | null;
+  // From a password reset email link (#reset_token=...)
+  resetToken?: string | null;
 }
 
-type Mode = 'signin' | 'register';
+type Mode = 'signin' | 'register' | 'forgot' | 'reset';
 
 const GoogleIcon = () => (
   <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
@@ -44,8 +46,9 @@ const makeErrorUserFriendly = (error: string): string => {
   return error;
 };
 
-export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialError }) => {
-  const [mode, setMode] = useState<Mode>('signin');
+export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialError, resetToken }) => {
+  const [mode, setMode] = useState<Mode>(resetToken ? 'reset' : 'signin');
+  const [notice, setNotice] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -68,13 +71,22 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
   const switchMode = (next: Mode) => {
     setMode(next);
     setError('');
+    setNotice('');
   };
 
   const handleSubmit = async () => {
     setLoading(true);
     setError('');
+    setNotice('');
     try {
-      if (mode === 'signin') {
+      if (mode === 'forgot') {
+        setNotice(await authAPI.forgotPassword(email.trim()));
+      } else if (mode === 'reset') {
+        const message = await authAPI.resetPassword(resetToken || '', password);
+        setPassword('');
+        setMode('signin');
+        setNotice(message);
+      } else if (mode === 'signin') {
         const response = await authAPI.login(identifier.trim(), password);
         localStorage.setItem('token', response.access_token);
         onLogin();
@@ -102,6 +114,20 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
   };
 
   const isSignIn = mode === 'signin';
+  const isRecovery = mode === 'forgot' || mode === 'reset';
+  const heading = { signin: 'Sign in', register: 'Create account', forgot: 'Forgot password', reset: 'Set a new password' }[mode];
+  const description = {
+    signin: 'Sign in to keep your results and see your processing history.',
+    register: 'New accounts get 30 free credits to start upscaling.',
+    forgot: "Enter your account email and we'll send you a link to set a new password.",
+    reset: 'Choose a new password for your account.',
+  }[mode];
+  const submitLabel = {
+    signin: loading ? 'Signing in...' : 'Sign in',
+    register: loading ? 'Creating account...' : 'Create account',
+    forgot: loading ? 'Sending...' : 'Send reset link',
+    reset: loading ? 'Saving...' : 'Set new password',
+  }[mode];
   const linkStyle: React.CSSProperties = {
     background: 'none', border: 'none', padding: 0, color: '#416180', cursor: 'pointer', fontSize: '13px', textDecoration: 'underline',
   };
@@ -133,13 +159,11 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
         </div>
 
         <h2 className="signin-heading" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '44px', margin: `0 0 ${theme.spacing.md}` }}>
-          {isSignIn ? 'Sign in' : 'Create account'}
+          {heading}
         </h2>
 
         <p className="signin-desc" style={{ margin: `0 0 ${theme.spacing.xxxl}`, color: theme.colors.textLight }}>
-          {isSignIn
-            ? 'Sign in to keep your results and see your processing history.'
-            : 'New accounts get 30 free credits to start upscaling.'}
+          {description}
         </p>
 
         {error && (
@@ -148,8 +172,14 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
           </div>
         )}
 
+        {notice && (
+          <div role="status" style={{ background: '#e8f7ec', border: '1px solid #63b97a', color: '#1e6b33', padding: theme.spacing.md, borderRadius: theme.borderRadius, marginBottom: theme.spacing.lg, fontSize: '14px' }}>
+            {notice}
+          </div>
+        )}
+
         <div style={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.lg }}>
-          <>
+          {!isRecovery && <>
               <a
                 href={GOOGLE_LOGIN_URL}
                 data-testid="google-signin"
@@ -170,9 +200,9 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
                 or
                 <span style={{ flex: 1, height: 1, background: theme.colors.border }} />
               </div>
-          </>
+          </>}
 
-          {isSignIn ? (
+          {mode === 'reset' ? null : isSignIn ? (
             <Input
               label="Username or email"
               name="identifier"
@@ -195,16 +225,18 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
             />
           )}
 
-          <Input
-            label="Password"
-            name="password"
-            type="password"
-            autoComplete={isSignIn ? 'current-password' : 'new-password'}
-            placeholder={isSignIn ? 'Password' : '8+ characters, 1 uppercase, 1 digit'}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            onKeyPress={handleKeyPress}
-          />
+          {mode !== 'forgot' && (
+            <Input
+              label={mode === 'reset' ? 'New password' : 'Password'}
+              name="password"
+              type="password"
+              autoComplete={isSignIn ? 'current-password' : 'new-password'}
+              placeholder={isSignIn ? 'Password' : '8+ characters, 1 uppercase, 1 digit'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyPress={handleKeyPress}
+            />
+          )}
 
           <button
             onClick={handleSubmit}
@@ -224,12 +256,18 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
               opacity: loading ? 0.6 : 1,
             }}
           >
-            {loading ? (isSignIn ? 'Signing in...' : 'Creating account...') : (isSignIn ? 'Sign in' : 'Create account')}
+            {submitLabel}
           </button>
 
           <div style={{ fontSize: '13px', color: theme.colors.textMuted }}>
             {isSignIn ? (
-              <>New here? <button type="button" style={linkStyle} onClick={() => switchMode('register')}>Create an account</button></>
+              <>
+                New here? <button type="button" style={linkStyle} onClick={() => switchMode('register')}>Create an account</button>
+                {' · '}
+                <button type="button" style={linkStyle} onClick={() => switchMode('forgot')}>Forgot password?</button>
+              </>
+            ) : isRecovery ? (
+              <>Remembered it? <button type="button" style={linkStyle} onClick={() => switchMode('signin')}>Back to sign in</button></>
             ) : (
               <>Already have an account? <button type="button" style={linkStyle} onClick={() => switchMode('signin')}>Sign in</button></>
             )}

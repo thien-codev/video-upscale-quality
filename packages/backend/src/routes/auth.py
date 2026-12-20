@@ -106,6 +106,12 @@ def register(request: UserRegisterRequest, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(user)
 
+    try:
+        from .account import send_verification_email
+        send_verification_email(db, user)
+    except Exception:
+        logger.exception("Could not send the verification email")
+
     return _token_response(user)
 
 
@@ -251,6 +257,7 @@ def get_or_create_google_user(db: Session, claims: dict) -> User:
         if not email_verified:
             raise PermissionError("email not verified by Google")
         existing.google_sub = sub
+        existing.email_verified = True
         if picture_url:
             existing.profile_picture_url = picture_url
         db.commit()
@@ -263,6 +270,7 @@ def get_or_create_google_user(db: Session, claims: dict) -> User:
         google_sub=sub,
         auth_provider="google",
         profile_picture_url=picture_url,
+        email_verified=email_verified,
     )
     db.add(user)
     db.flush()

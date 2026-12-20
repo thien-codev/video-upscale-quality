@@ -13,6 +13,17 @@ from pydantic import BaseModel, EmailStr, Field, field_validator, model_validato
 USERNAME_PATTERN = r"^[A-Za-z0-9_.-]+$"
 
 
+def check_password_strength(v: str) -> str:
+    """8-72 bytes, at least one uppercase letter and one digit."""
+    if len(v.encode("utf-8")) > 72:
+        raise ValueError("Password must be at most 72 bytes")
+    if not any(c.isupper() for c in v):
+        raise ValueError("Password must contain at least one uppercase letter")
+    if not any(c.isdigit() for c in v):
+        raise ValueError("Password must contain at least one digit")
+    return v
+
+
 class UserRegisterRequest(BaseModel):
     """User registration request (username + email + password)."""
 
@@ -24,13 +35,35 @@ class UserRegisterRequest(BaseModel):
     @classmethod
     def validate_password(cls, v: str) -> str:
         """Validate password strength."""
-        if len(v.encode("utf-8")) > 72:
-            raise ValueError("Password must be at most 72 bytes")
-        if not any(c.isupper() for c in v):
-            raise ValueError("Password must contain at least one uppercase letter")
-        if not any(c.isdigit() for c in v):
-            raise ValueError("Password must contain at least one digit")
-        return v
+        return check_password_strength(v)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    new_password: str = Field(min_length=8, max_length=72)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        return check_password_strength(v)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=255)
+    new_password: str = Field(min_length=8, max_length=72)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        return check_password_strength(v)
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
 
 
 class UserLoginRequest(BaseModel):
@@ -79,6 +112,7 @@ class UserResponse(BaseModel):
     auth_provider: str = "password"
     profile_picture_url: Optional[str] = None
     is_admin: bool = False
+    email_verified: bool = False
     created_at: datetime
 
     class Config:

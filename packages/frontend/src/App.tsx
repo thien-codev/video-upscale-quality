@@ -11,7 +11,7 @@ import { Settings } from './pages/Settings';
 import { Admin } from './pages/Admin';
 import { History } from './pages/History';
 import { theme, globalStyles } from './theme';
-import { jobsAPI, Job, setTokenExpiredHandler } from './services/api';
+import { authAPI, jobsAPI, Job, setTokenExpiredHandler } from './services/api';
 import toast, { Toaster } from 'react-hot-toast';
 
 interface UploadedFileData {
@@ -26,6 +26,8 @@ interface User {
   username: string;
   profile_picture_url?: string | null;
   is_admin?: boolean;
+  email_verified?: boolean;
+  auth_provider?: string;
 }
 
 interface AppState {
@@ -76,10 +78,23 @@ const consumeBillingFragment = (): string | null => {
 
 const billingResult = consumeBillingFragment();
 
+// Links from account emails: #reset_token=... (password reset) and #verify_token=... (confirm email)
+const consumeAccountFragment = (): { resetToken: string | null; verifyToken: string | null } => {
+  const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const resetToken = params.get('reset_token');
+  const verifyToken = params.get('verify_token');
+  if (resetToken || verifyToken) {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
+  return { resetToken, verifyToken };
+};
+
+const accountLink = consumeAccountFragment();
+
 function App() {
   const [authError] = useState<string | null>(oauthResult.error);
   const [state, setState] = useState<AppState>({
-    currentPage: oauthResult.error ? 'signin' : billingResult ? 'pricing' : 'home',
+    currentPage: oauthResult.error || accountLink.resetToken ? 'signin' : billingResult ? 'pricing' : 'home',
     isAuthenticated: !!localStorage.getItem('token'),
     user: null,
     currentJob: null,
@@ -105,6 +120,18 @@ function App() {
         currentJob: null,
       }));
     });
+  }, []);
+
+  useEffect(() => {
+    if (!accountLink.verifyToken) return;
+    const token = accountLink.verifyToken;
+    accountLink.verifyToken = null;
+    authAPI.verifyEmail(token)
+      .then((message) => {
+        toast.success(message);
+        setState((prev) => ({ ...prev, user: prev.user ? { ...prev.user, email_verified: true } : prev.user }));
+      })
+      .catch((e) => toast.error(e instanceof Error ? e.message : 'Could not confirm the email'));
   }, []);
 
   useEffect(() => {
@@ -289,7 +316,7 @@ function App() {
       case 'results':
         return <Results onNavigate={navigate} currentJob={state.currentJob} originalImageUrl={state.originalImageUrl} onLogout={handleLogout} user={state.user} />;
       case 'signin':
-        return <SignIn onNavigate={navigate} onLogin={handleLogin} initialError={authError} />;
+        return <SignIn onNavigate={navigate} onLogin={handleLogin} initialError={authError} resetToken={accountLink.resetToken} />;
       case 'pricing':
         return <Pricing onNavigate={navigate} isAuthenticated={state.isAuthenticated} user={state.user} onLogout={handleLogout} billingResult={billingResult} />;
       case 'examples':

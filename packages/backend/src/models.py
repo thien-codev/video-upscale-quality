@@ -27,6 +27,7 @@ class User(Base):
     profile_picture_url = Column(String(1024), nullable=True)  # Profile picture from Google or other providers
     is_active = Column(Boolean, default=True)
     is_admin = Column(Boolean, default=False, nullable=False, server_default=sql_false())
+    email_verified = Column(Boolean, default=False, nullable=False, server_default=sql_false())
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -38,6 +39,21 @@ class User(Base):
 
     def __repr__(self):
         return f"<User(id={self.id}, email={self.email})>"
+
+
+class AuthToken(Base):
+    """Single-use, expiring token for password reset or email verification.
+    Only a SHA-256 hash of the token is stored."""
+
+    __tablename__ = "auth_tokens"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    purpose = Column(String(32), nullable=False)  # 'password_reset' | 'email_verify'
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
 class ProcessingJob(Base):

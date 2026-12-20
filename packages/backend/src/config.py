@@ -88,6 +88,17 @@ class Settings(BaseSettings):
     log_format: str = "text"
     sentry_dsn: Optional[str] = None  # optional error tracking (needs sentry-sdk)
 
+    # Email (password reset, email verification)
+    email_backend: str = "console"  # console | smtp | memory
+    email_from: str = "AI Media Studio <no-reply@localhost>"
+    smtp_host: str = "localhost"
+    smtp_port: int = 587
+    smtp_username: Optional[str] = None
+    smtp_password: Optional[str] = None
+    smtp_use_tls: bool = True
+    password_reset_token_minutes: int = 60
+    email_verify_token_hours: int = 48
+
     # Admin: these emails are treated as admins in addition to users.is_admin
     admin_emails: list[str] = []
 

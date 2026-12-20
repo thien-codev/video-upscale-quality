@@ -144,7 +144,54 @@ export const authAPI = {
     }
   },
 
-  getCurrentUser: async (): Promise<{ id: string; email: string; username: string; is_admin?: boolean; profile_picture_url?: string | null }> => {
+  forgotPassword: async (email: string): Promise<string> => {
+    const response = await fetch(`${API_URL}/auth/password/forgot`, {
+      method: 'POST',
+      headers: getHeaders(false),
+      body: JSON.stringify({ email }),
+    });
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not send the reset email'));
+    return (await response.json()).message;
+  },
+
+  resetPassword: async (token: string, newPassword: string): Promise<string> => {
+    const response = await fetch(`${API_URL}/auth/password/reset`, {
+      method: 'POST',
+      headers: getHeaders(false),
+      body: JSON.stringify({ token, new_password: newPassword }),
+    });
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not reset the password'));
+    return (await response.json()).message;
+  },
+
+  changePassword: async (currentPassword: string, newPassword: string): Promise<void> => {
+    const response = await fetch(`${API_URL}/auth/password/change`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    });
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not change the password'));
+  },
+
+  verifyEmail: async (token: string): Promise<string> => {
+    const response = await fetch(`${API_URL}/auth/email/verify`, {
+      method: 'POST',
+      headers: getHeaders(false),
+      body: JSON.stringify({ token }),
+    });
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not confirm the email'));
+    return (await response.json()).message;
+  },
+
+  resendVerification: async (): Promise<string> => {
+    const response = await fetch(`${API_URL}/auth/email/verify/resend`, { method: 'POST', headers: getHeaders() });
+    await handleResponse(response);
+    if (!response.ok) throw new Error(await errorMessage(response, 'Could not send the email'));
+    return (await response.json()).message;
+  },
+
+  getCurrentUser: async (): Promise<{ id: string; email: string; username: string; is_admin?: boolean; email_verified?: boolean; auth_provider?: string; profile_picture_url?: string | null }> => {
     const response = await fetch(`${API_URL}/auth/me`, {
       headers: getHeaders(),
     });
@@ -320,7 +367,7 @@ export const jobsAPI = {
     return response.json();
   },
 
-  getCurrentUser: async (): Promise<{ id: string; email: string; username: string; is_admin?: boolean; profile_picture_url?: string | null }> => {
+  getCurrentUser: async (): Promise<{ id: string; email: string; username: string; is_admin?: boolean; email_verified?: boolean; auth_provider?: string; profile_picture_url?: string | null }> => {
     const response = await fetch(`${API_URL}/auth/me`, {
       headers: getHeaders(),
     });
