@@ -307,8 +307,11 @@ export const jobsAPI = {
     return response.json();
   },
 
-  listJobs: async (): Promise<Job[]> => {
-    const response = await fetch(`${API_URL}/jobs`, {
+  // One page of jobs (newest first). Pass next_cursor back as `cursor` for the next page.
+  listJobs: async (cursor?: string | null, limit = 50): Promise<{ items: Job[]; next_cursor: string | null }> => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (cursor) params.set('cursor', cursor);
+    const response = await fetch(`${API_URL}/jobs?${params}`, {
       headers: getHeaders(),
     });
     await handleResponse(response);
@@ -390,8 +393,10 @@ export const jobsAPI = {
     return response.json();
   },
 
-  getTransactions: async (limit = 50, offset = 0) => {
-    const response = await fetch(`${API_URL}/jobs/credits/transactions?limit=${limit}&offset=${offset}`, {
+  getTransactions: async (limit = 50, cursor?: string | null) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (cursor) params.set('cursor', cursor);
+    const response = await fetch(`${API_URL}/jobs/credits/transactions?${params}`, {
       headers: getHeaders(),
     });
     await handleResponse(response);

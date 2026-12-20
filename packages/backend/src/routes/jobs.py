@@ -3,7 +3,7 @@
 import hashlib
 import secrets
 
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Request, Form, Header
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Request, Form, Header, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from uuid import UUID, uuid4
 from datetime import datetime, timedelta
@@ -16,7 +16,8 @@ from ..db import get_db
 from ..errors import ApiError
 from ..security import get_current_user, get_optional_user, safe_equal
 from ..models import ProcessingJob, CreditWallet, CreditTransaction
-from ..schemas import ProcessingJobResponse, JobCreatedResponse
+from ..schemas import ProcessingJobResponse, JobCreatedResponse, JobPage, TransactionPage
+from ..pagination import paginate, DEFAULT_LIMIT, MAX_LIMIT
 from ..config import get_settings
 from ..utils import get_supported_scales as get_scales_for_type, get_target_resolution, get_resolution_suffix
 from ..credits import FACE_ENHANCE_AVAILABLE, calculate_job_credits, format_credits_breakdown
@@ -458,19 +459,17 @@ async def get_job_status(
     return ProcessingJobResponse.from_job(job)
 
 
-@router.get("", response_model=list[ProcessingJobResponse])
+@router.get("", response_model=JobPage)
 async def list_jobs(
     user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
-    limit: int = 50,
+    limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+    cursor: Optional[str] = None,
 ):
-    """List user's jobs (most recent first). Requires authentication."""
-
-    jobs = db.query(ProcessingJob).filter(
-        ProcessingJob.user_id == user_id,
-    ).order_by(ProcessingJob.created_at.desc()).limit(limit).all()
-
-    return [ProcessingJobResponse.from_job(j) for j in jobs]
+    """List the user's jobs, newest first, one page at a time: pass next_cursor back as `cursor`."""
+    items, next_cursor = paginate(
+        db.query(ProcessingJob).filter(ProcessingJob.user_id == user_id), ProcessingJob, cursor, limit)
+    return {"items": [ProcessingJobResponse.from_job(j) for j in items], "next_cursor": next_cursor}
 
 
 @router.post("/{job_id}/cancel", status_code=204)
@@ -647,24 +646,18 @@ async def estimate_credits(
     }
 
 
-@router.get("/credits/transactions")
+@router.get("/credits/transactions", response_model=TransactionPage)
 async def get_credit_transactions(
-    limit: int = 50,
-    offset: int = 0,
+    limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+    cursor: Optional[str] = None,
     user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Get user's credit transaction history. Requires authentication."""
-    transactions = db.query(CreditTransaction).filter(
-        CreditTransaction.user_id == user_id
-    ).order_by(
-        CreditTransaction.created_at.desc()
-    ).limit(limit).offset(offset).all()
-
-    total = db.query(CreditTransaction).filter(CreditTransaction.user_id == user_id).count()
-
+    """The user's credit transactions, newest first, one page at a time (pass next_cursor as `cursor`)."""
+    items, next_cursor = paginate(
+        db.query(CreditTransaction).filter(CreditTransaction.user_id == user_id), CreditTransaction, cursor, limit)
     return {
-        "transactions": [
+        "items": [
             {
                 "id": str(t.id),
                 "type": t.transaction_type,
@@ -672,9 +665,7 @@ async def get_credit_transactions(
                 "description": t.description,
                 "created_at": t.created_at.isoformat(),
             }
-            for t in transactions
+            for t in items
         ],
-        "total": total,
-        "limit": limit,
-        "offset": offset,
+        "next_cursor": next_cursor,
     }

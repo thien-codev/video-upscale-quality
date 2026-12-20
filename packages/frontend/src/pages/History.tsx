@@ -41,7 +41,7 @@ export const History: React.FC<HistoryProps> = ({ onNavigate, onOpenJob, isAuthe
 
   const load = useCallback(async () => {
     try {
-      const list = await jobsAPI.listJobs();
+      const list = (await jobsAPI.listJobs()).items;
       setJobs(list);
       setError('');
     } catch (e) {
