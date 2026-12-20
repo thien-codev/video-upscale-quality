@@ -1,6 +1,7 @@
 """Pydantic schemas for request/response validation."""
 
 from datetime import datetime
+from pathlib import Path
 from uuid import UUID
 from typing import Optional, Any
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
@@ -114,6 +115,10 @@ class UserResponse(BaseModel):
     is_admin: bool = False
     email_verified: bool = False
     created_at: datetime
+    # Wallet totals, so the app needs only one call on start (issue #30)
+    subscription_credits: float = 0.0
+    purchased_credits: float = 0.0
+    total_credits: float = 0.0
 
     class Config:
         from_attributes = True
@@ -150,14 +155,15 @@ class CreateJobRequest(BaseModel):
 
 
 class ProcessingJobResponse(BaseModel):
-    """Processing job response."""
+    """Processing job response. Server file paths are never returned (issue #17)."""
 
     id: UUID
-    status: str  # 'pending', 'queued', 'processing', 'completed', 'failed'
+    status: str  # 'pending', 'queued', 'processing', 'completed', 'failed', 'cancelled'
     job_type: str  # 'image_upscale', 'video_upscale'
     input_filename: str
     input_file_type: str  # 'image' or 'video'
-    output_file_path: Optional[str]  # Path available when completed
+    output_filename: Optional[str] = None  # name of the result file, set when completed
+    result_available: bool = False  # True while the result file is still stored
     progress_percentage: int
     credits_reserved: float
     credits_consumed: float
@@ -170,6 +176,20 @@ class ProcessingJobResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+    @classmethod
+    def from_job(cls, job) -> "ProcessingJobResponse":
+        data = cls.model_validate(job)
+        data.output_filename = Path(job.output_file_path).name if job.output_file_path else None
+        data.result_available = bool(job.output_file_path) and job.files_deleted_at is None and job.status == "completed"
+        return data
+
+
+class JobCreatedResponse(ProcessingJobResponse):
+    """Returned by job creation. `access_token` is set only for guest jobs: send it as
+    X-Job-Token to read, download or cancel that job without an account (issue #18)."""
+
+    access_token: Optional[str] = None
 
 
 # ============================================================================

@@ -40,6 +40,13 @@ def verify_password(plain_password: str, hashed_password: Optional[str]) -> bool
         return False
 
 
+def safe_equal(a: str, b: str) -> bool:
+    """Constant-time string comparison."""
+    import hmac
+
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
 def create_access_token(user_id: UUID, expires_delta: Optional[timedelta] = None) -> str:
     """
     Create a JWT access token.

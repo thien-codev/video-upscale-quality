@@ -15,7 +15,8 @@ export interface Job {
   job_type: string;
   input_filename: string;
   input_file_type: string;
-  output_file_path: string | null;
+  output_filename?: string | null;
+  result_available?: boolean;
   progress_percentage: number;
   created_at: string;
   started_at?: string;
@@ -35,7 +36,9 @@ export interface CreateJobResponse {
   job_type: string;
   input_filename: string;
   input_file_type: string;
-  output_file_path?: string | null;
+  output_filename?: string | null;
+  result_available?: boolean;
+  access_token?: string | null;
   progress_percentage: number;
   credits_reserved: number;
   credits_consumed: number;
@@ -78,6 +81,24 @@ const handleResponse = async (response: Response) => {
 };
 
 const getToken = () => localStorage.getItem('token');
+
+// Guest jobs: the server returns an access token once, at creation. Keep it per job
+// (sessionStorage) and send it as X-Job-Token for status, download and cancel.
+const GUEST_TOKENS_KEY = 'guestJobTokens';
+const rememberGuestToken = (jobId: string, token?: string | null) => {
+  if (!token) return;
+  const all = JSON.parse(sessionStorage.getItem(GUEST_TOKENS_KEY) || '{}');
+  all[jobId] = token;
+  sessionStorage.setItem(GUEST_TOKENS_KEY, JSON.stringify(all));
+};
+const jobHeaders = (jobId: string): HeadersInit => {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const guest = JSON.parse(sessionStorage.getItem(GUEST_TOKENS_KEY) || '{}')[jobId];
+  if (guest) headers['X-Job-Token'] = guest;
+  return headers;
+};
 
 const getHeaders = (includeAuth = true) => {
   const headers: HeadersInit = {
@@ -241,6 +262,8 @@ export const jobsAPI = {
       headers,
       body: formData,
     });
+    const created = response.ok ? await response.clone().json() : null;
+    if (created) rememberGuestToken(created.id, created.access_token);
 
     // Anonymous users asking for more than the free tier get 401 login_required;
     // that's not an expired session.
@@ -248,7 +271,7 @@ export const jobsAPI = {
     await handleResponse(response);
     // 402 insufficient credits, 403 plan limit, 429 too many running jobs: show the server's message
     if (!response.ok) throw new Error(await errorMessage(response, 'Failed to create job'));
-    return response.json();
+    return created;
   },
 
   // Several files with the same settings; the server creates one job per file
@@ -270,12 +293,14 @@ export const jobsAPI = {
     if (response.status === 401 && !token) throw new Error(await errorMessage(response, 'Please sign in'));
     await handleResponse(response);
     if (!response.ok) throw new Error(await errorMessage(response, 'Failed to create jobs'));
-    return response.json();
+    const batch = await response.clone().json();
+    for (const j of batch.jobs || []) rememberGuestToken(j.id, j.access_token);
+    return batch;
   },
 
   getJob: async (jobId: string): Promise<Job> => {
     const response = await fetch(`${API_URL}/jobs/${jobId}`, {
-      headers: getHeaders(),
+      headers: jobHeaders(jobId),
     });
     await handleResponse(response);
     if (!response.ok) throw new Error('Failed to get job');
@@ -294,7 +319,7 @@ export const jobsAPI = {
   cancelJob: async (jobId: string) => {
     const response = await fetch(`${API_URL}/jobs/${jobId}/cancel`, {
       method: 'POST',
-      headers: getHeaders(),
+      headers: jobHeaders(jobId),
     });
     await handleResponse(response);
     if (!response.ok) throw new Error(await errorMessage(response, 'Failed to cancel job'));
@@ -310,7 +335,7 @@ export const jobsAPI = {
 
   downloadJob: async (jobId: string) => {
     const response = await fetch(`${API_URL}/jobs/${jobId}/download`, {
-      headers: getHeaders(),
+      headers: jobHeaders(jobId),
     });
     await handleResponse(response);
     if (!response.ok) throw new Error('Failed to download job');
@@ -323,7 +348,7 @@ export const jobsAPI = {
       const checkStatus = async () => {
         try {
           const job = await jobsAPI.getJob(jobId);
-          console.log(`Job status: ${job.status}, output: ${job.output_file_path}`);
+          console.log(`Job status: ${job.status}`);
           if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
             console.log('Job finished:', job);
             resolve(job);

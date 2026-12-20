@@ -1,6 +1,9 @@
 """Processing job routes."""
 
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Request, Form
+import hashlib
+import secrets
+
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Request, Form, Header
 from fastapi.responses import FileResponse, StreamingResponse
 from uuid import UUID, uuid4
 from datetime import datetime, timedelta
@@ -11,9 +14,9 @@ import logging
 
 from ..db import get_db
 from ..errors import ApiError
-from ..security import get_current_user, get_optional_user
+from ..security import get_current_user, get_optional_user, safe_equal
 from ..models import ProcessingJob, CreditWallet, CreditTransaction
-from ..schemas import ProcessingJobResponse
+from ..schemas import ProcessingJobResponse, JobCreatedResponse
 from ..config import get_settings
 from ..utils import get_supported_scales as get_scales_for_type, get_target_resolution, get_resolution_suffix
 from ..credits import FACE_ENHANCE_AVAILABLE, calculate_job_credits, format_credits_breakdown
@@ -83,6 +86,36 @@ ANONYMOUS_SCALES = {"image": {2}, "video": {2}}
 
 def _limit_error(status_code: int, code: str, message: str, **extra) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message, **extra})
+
+
+def new_job_token() -> tuple[str, str]:
+    """A guest access token (256 random bits) and the hash that is stored for it."""
+    token = secrets.token_urlsafe(32)
+    return token, hash_job_token(token)
+
+
+def hash_job_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def get_job_token(x_job_token: Optional[str] = Header(None, alias="X-Job-Token")) -> Optional[str]:
+    return x_job_token
+
+
+def load_job_for(db: Session, job_id: UUID, user_id: Optional[UUID], token: Optional[str]) -> ProcessingJob:
+    """The job if the caller may see it, otherwise 404 (never 403, so ids can't be probed).
+
+    Account jobs: the owner only. Guest jobs (no owner): the holder of the job's access token."""
+    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.user_id is not None:
+        allowed = user_id is not None and job.user_id == user_id
+    else:
+        allowed = bool(token) and bool(job.access_token_hash) and safe_equal(hash_job_token(token), job.access_token_hash)
+    if not allowed:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
 
 
 def _file_type(filename: Optional[str]) -> tuple[str, str]:
@@ -266,9 +299,14 @@ def create_jobs(
                 sharpening_enabled=sharpening > 0,
                 face_enhance_enabled=face_enhance_enabled,
             )
+            token = None
+            token_hash = None
+            if user_id is None:
+                token, token_hash = new_job_token()
             job = ProcessingJob(
                 id=job_id,
                 user_id=user_id,
+                access_token_hash=token_hash,
                 job_type=job_type,
                 status="pending",
                 input_filename=file.filename,
@@ -283,6 +321,7 @@ def create_jobs(
             db.flush()
             if user_id and job.credits_reserved > 0:
                 _reserve_credits(db, user_id, job, size_mb, scale)
+            job.guest_token = token  # returned once, to the creator; never stored
             jobs.append(job)
             logger.info(f"Accepted {job_type}: {file.filename} ({size_mb:.2f}MB, {scale}x, {job.credits_reserved} credits)")
         db.commit()
@@ -306,11 +345,19 @@ def create_jobs(
             db.commit()
             raise HTTPException(status_code=503, detail={"code": "queue_unavailable", "message": "Failed to queue job"})
     for job in jobs:
+        token = getattr(job, "guest_token", None)
         db.refresh(job)
+        job.guest_token = token
     return jobs
 
 
-@router.post("", response_model=ProcessingJobResponse)
+def _created(job: ProcessingJob) -> JobCreatedResponse:
+    data = JobCreatedResponse.from_job(job)
+    data.access_token = getattr(job, "guest_token", None)
+    return data
+
+
+@router.post("", response_model=JobCreatedResponse)
 async def create_job(
     request: Request,
     file: UploadFile = File(...),
@@ -325,6 +372,9 @@ async def create_job(
     """
     Create an upscaling job.
 
+    Guests get an `access_token` in the response: keep it, and send it as the
+    X-Job-Token header to read, download or cancel the job.
+
     - Anonymous: HD image / 1080p video only
     - Signed in: limited by the plan (max resolution, concurrent jobs) and credits
 
@@ -333,7 +383,7 @@ async def create_job(
     """
     logger.info(f"Job creation: scale={scale}, denoise={denoise}, sharpening={sharpening}, user_id={user_id}")
     try:
-        return create_jobs(db, user_id, [file], scale, denoise, sharpening, face_enhance_enabled, output_format)[0]
+        return _created(create_jobs(db, user_id, [file], scale, denoise, sharpening, face_enhance_enabled, output_format)[0])
     except HTTPException:
         raise
     except Exception as e:
@@ -370,10 +420,10 @@ async def create_batch(
     except Exception as e:
         logger.error(f"Error creating batch: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to create jobs")
-    return {"count": len(jobs), "jobs": [ProcessingJobResponse.model_validate(j) for j in jobs]}
+    return {"count": len(jobs), "jobs": [_created(j) for j in jobs]}
 
 
-@router.post("/debug-create", response_model=ProcessingJobResponse)
+@router.post("/debug-create", response_model=ProcessingJobResponse, include_in_schema=False)
 async def debug_create_job(db: Session = Depends(get_db)):
     """Debug endpoint to test job creation."""
     from src.models import User
@@ -399,19 +449,13 @@ async def debug_create_job(db: Session = Depends(get_db)):
 @router.get("/{job_id}", response_model=ProcessingJobResponse)
 async def get_job_status(
     job_id: UUID,
+    user_id: Optional[UUID] = Depends(get_optional_user),
+    token: Optional[str] = Depends(get_job_token),
     db: Session = Depends(get_db),
 ):
-    """Get job status and progress."""
-    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
-
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    # Check ownership (optional - free tier can view any job for now)
-    # if job.user_id and job.user_id != user_id:
-    #     raise HTTPException(status_code=403, detail="Not your job")
-
-    return job
+    """Get job status and progress. Owners (account jobs) or guests with the job's X-Job-Token only; otherwise 404."""
+    job = load_job_for(db, job_id, user_id, token)
+    return ProcessingJobResponse.from_job(job)
 
 
 @router.get("", response_model=list[ProcessingJobResponse])
@@ -426,13 +470,14 @@ async def list_jobs(
         ProcessingJob.user_id == user_id,
     ).order_by(ProcessingJob.created_at.desc()).limit(limit).all()
 
-    return jobs
+    return [ProcessingJobResponse.from_job(j) for j in jobs]
 
 
 @router.post("/{job_id}/cancel", status_code=204)
 async def cancel_job(
     job_id: UUID,
-    user_id: UUID = Depends(get_current_user),
+    user_id: Optional[UUID] = Depends(get_optional_user),
+    token: Optional[str] = Depends(get_job_token),
     db: Session = Depends(get_db),
 ):
     """Cancel a pending or processing job.
@@ -440,13 +485,7 @@ async def cancel_job(
     The job is marked cancelled and its reserved credits are refunded (once,
     with a 'refund' ledger row). A queued task is revoked; a running worker
     notices within about a second and kills the script and its ffmpeg."""
-    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
-
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    if job.user_id and job.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Not your job")
+    job = load_job_for(db, job_id, user_id, token)
 
     # Atomic: only one of cancel / completion / failure can move the job out of an active state
     changed = db.query(ProcessingJob).filter(
@@ -473,17 +512,12 @@ async def cancel_job(
 @router.delete("/{job_id}", status_code=204)
 async def delete_job(
     job_id: UUID,
-    user_id: UUID = Depends(get_current_user),
+    user_id: Optional[UUID] = Depends(get_optional_user),
+    token: Optional[str] = Depends(get_job_token),
     db: Session = Depends(get_db),
 ):
     """Delete a job and its files."""
-    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
-
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    if job.user_id and job.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Not your job")
+    job = load_job_for(db, job_id, user_id, token)
 
     # Delete files
     try:
@@ -523,20 +557,15 @@ async def delete_all_jobs(
 @router.get("/{job_id}/download")
 async def download_result(
     job_id: UUID,
-    user_id: UUID = Depends(get_current_user),
+    user_id: Optional[UUID] = Depends(get_optional_user),
+    token: Optional[str] = Depends(get_job_token),
     db: Session = Depends(get_db),
 ):
-    """Download the upscaled result."""
-    job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
-
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    if job.user_id and job.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Not your job")
+    """Download the upscaled result. Owners, or guests with the job's X-Job-Token."""
+    job = load_job_for(db, job_id, user_id, token)
 
     if job.status != "completed":
-        raise ApiError(409, "job_not_completed", f"Job status is {job.status}, not completed", status=job.status)
+        raise HTTPException(status_code=400, detail=f"Job status is {job.status}, not completed")
 
     if not job.output_file_path:
         raise HTTPException(status_code=404, detail="Output file not found")

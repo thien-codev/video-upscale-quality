@@ -63,6 +63,9 @@ class ProcessingJob(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)  # nullable for free tier (unauthenticated) users
+    # Guest jobs: SHA-256 of the random access token returned at creation (issue #18).
+    # The token itself is never stored.
+    access_token_hash = Column(String(64), nullable=True, index=True)
 
     job_type = Column(String(50), nullable=False)  # 'image_upscale', 'video_upscale'
     status = Column(String(50), default="pending", nullable=False, index=True)  # pending, queued, processing, completed, failed
