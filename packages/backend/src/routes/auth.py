@@ -46,6 +46,7 @@ GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_ISSUERS = {"https://accounts.google.com", "accounts.google.com"}
 OAUTH_STATE_COOKIE = "google_oauth_state"
+OAUTH_APP_REDIRECT_COOKIE = "google_oauth_app_redirect"
 
 
 def _token_response(db: Session, user: User, family_id: Optional[UUID] = None) -> TokenResponse:
@@ -259,12 +260,20 @@ def _require_google_config():
     return settings
 
 
-def _frontend_redirect(fragment: dict) -> RedirectResponse:
-    """Send the browser back to the frontend. Data goes in the URL fragment so it
-    never reaches server logs."""
+def _frontend_redirect(fragment: dict, app_redirect: Optional[str] = None) -> RedirectResponse:
+    """Send the browser back to the frontend, or to the mobile app's deep link when the
+    sign-in was started with `app_redirect`. Web: data goes in the URL fragment so it never
+    reaches server logs. Deep link: data goes in the query (a custom scheme is never sent
+    to a server, and Android can drop fragments)."""
     settings = get_settings()
-    resp = RedirectResponse(f"{settings.frontend_url}/#{urlencode(fragment)}", status_code=status.HTTP_302_FOUND)
+    if app_redirect and app_redirect in settings.app_deep_links:
+        sep = "&" if "?" in app_redirect else "?"
+        location = f"{app_redirect}{sep}{urlencode(fragment)}"
+    else:
+        location = f"{settings.frontend_url}/#{urlencode(fragment)}"
+    resp = RedirectResponse(location, status_code=status.HTTP_302_FOUND)
     resp.delete_cookie(OAUTH_STATE_COOKIE, path="/auth/google")
+    resp.delete_cookie(OAUTH_APP_REDIRECT_COOKIE, path="/auth/google")
     return resp
 
 
@@ -366,9 +375,14 @@ def get_or_create_google_user(db: Session, claims: dict) -> User:
 
 
 @google_router.get("/login")
-def google_login():
-    """Start Google sign-in: redirect to Google's consent screen."""
+def google_login(app_redirect: Optional[str] = None):
+    """Start Google sign-in: redirect to Google's consent screen.
+
+    Mobile apps pass `app_redirect` (an exact URI from APP_DEEP_LINKS, e.g.
+    upscale://auth/callback) to get the tokens on a deep link instead of the web frontend."""
     settings = _require_google_config()
+    if app_redirect is not None and app_redirect not in settings.app_deep_links:
+        raise ApiError(400, "invalid_redirect", "This app redirect is not allowed")
     state = secrets.token_urlsafe(32)
     params = {
         "client_id": settings.google_client_id,
@@ -388,6 +402,9 @@ def google_login():
         secure=settings.google_redirect_uri.startswith("https://"),
         path="/auth/google",
     )
+    if app_redirect:
+        resp.set_cookie(OAUTH_APP_REDIRECT_COOKIE, app_redirect, max_age=600, httponly=True, samesite="lax",
+                        secure=settings.google_redirect_uri.startswith("https://"), path="/auth/google")
     return resp
 
 
@@ -402,30 +419,31 @@ def google_callback(
     """Google redirects here. Verify state, exchange the code, save/link the user,
     and send the browser back to the frontend with an access token."""
     settings = _require_google_config()
+    app_redirect = request.cookies.get(OAUTH_APP_REDIRECT_COOKIE)
 
     if error:
-        return _frontend_redirect({"auth_error": f"Google sign-in was cancelled ({error})"})
+        return _frontend_redirect({"auth_error": f"Google sign-in was cancelled ({error})"}, app_redirect)
 
     expected_state = request.cookies.get(OAUTH_STATE_COOKIE)
     if not state or not expected_state or not secrets.compare_digest(state, expected_state):
-        return _frontend_redirect({"auth_error": "Google sign-in failed: invalid state. Please try again."})
+        return _frontend_redirect({"auth_error": "Google sign-in failed: invalid state. Please try again."}, app_redirect)
     if not code:
-        return _frontend_redirect({"auth_error": "Google sign-in failed: missing code."})
+        return _frontend_redirect({"auth_error": "Google sign-in failed: missing code."}, app_redirect)
 
     try:
         claims = _exchange_code_for_claims(code, settings)
     except (ValueError, requests.RequestException) as e:
         logger.warning("Google sign-in failed: %s", e)
-        return _frontend_redirect({"auth_error": "Google sign-in failed. Please try again."})
+        return _frontend_redirect({"auth_error": "Google sign-in failed. Please try again."}, app_redirect)
 
     try:
         user = get_or_create_google_user(db, claims)
     except PermissionError:
-        return _frontend_redirect({"auth_error": "Your Google email is not verified."})
+        return _frontend_redirect({"auth_error": "Your Google email is not verified."}, app_redirect)
 
     if not user.is_active:
-        return _frontend_redirect({"auth_error": "User account is disabled"})
+        return _frontend_redirect({"auth_error": "User account is disabled"}, app_redirect)
 
     token = _token_response(db, user)
     return _frontend_redirect({"access_token": token.access_token, "expires_in": token.expires_in,
-                               "refresh_token": token.refresh_token})
+                               "refresh_token": token.refresh_token}, app_redirect)
