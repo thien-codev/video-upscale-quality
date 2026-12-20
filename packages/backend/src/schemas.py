@@ -97,46 +97,11 @@ class AuthConfigResponse(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    """Authentication token response. `access_token` is short-lived; trade
-    `refresh_token` at POST /auth/refresh for a new pair (it rotates)."""
+    """Authentication token response."""
 
     access_token: str
     token_type: str = "bearer"
-    expires_in: int  # access token lifetime, seconds
-    refresh_token: Optional[str] = None
-    refresh_expires_in: Optional[int] = None  # seconds
-
-
-class RefreshRequest(BaseModel):
-    refresh_token: str = Field(min_length=20, max_length=1000)
-
-
-class GoogleTokenRequest(BaseModel):
-    """ID token from the Google Sign-In SDK on iOS or Android."""
-
-    id_token: str = Field(min_length=20, max_length=8192)
-    nonce: Optional[str] = Field(None, max_length=256)
-
-
-class AppleSignInRequest(BaseModel):
-    """Identity token from Sign in with Apple. Apple sends the name only to the app on the
-    first sign-in, so the app forwards it."""
-
-    identity_token: str = Field(min_length=20, max_length=8192)
-    nonce: Optional[str] = Field(None, max_length=256)
-    first_name: Optional[str] = Field(None, max_length=100)
-    last_name: Optional[str] = Field(None, max_length=100)
-
-
-class DeleteAccountRequest(BaseModel):
-    """Password accounts confirm with their password; Google/Apple accounts send nothing."""
-
-    password: Optional[str] = Field(None, max_length=255)
-
-
-class LogoutRequest(BaseModel):
-    refresh_token: Optional[str] = Field(None, min_length=20, max_length=1000)
-    device_token: Optional[str] = Field(None, max_length=512, description="Push token of this phone: stop pushing to it")
+    expires_in: int  # seconds
 
 
 class UserResponse(BaseModel):
@@ -220,13 +185,6 @@ class ProcessingJobResponse(BaseModel):
         return data
 
 
-class JobPage(BaseModel):
-    """One page of jobs. next_cursor is null on the last page."""
-
-    items: list[ProcessingJobResponse]
-    next_cursor: Optional[str] = None
-
-
 class JobCreatedResponse(ProcessingJobResponse):
     """Returned by job creation. `access_token` is set only for guest jobs: send it as
     X-Job-Token to read, download or cancel that job without an account (issue #18)."""
@@ -234,31 +192,9 @@ class JobCreatedResponse(ProcessingJobResponse):
     access_token: Optional[str] = None
 
 
-class BatchJobsResponse(BaseModel):
-    count: int
-    jobs: list[JobCreatedResponse]
-
-
-
-
 # ============================================================================
 # Billing & Credits Schemas
 # ============================================================================
-
-class TransactionItem(BaseModel):
-    id: str
-    type: str
-    amount: float
-    description: Optional[str] = None
-    created_at: str
-
-
-class TransactionPage(BaseModel):
-    """One page of credit transactions, newest first."""
-
-    items: list[TransactionItem]
-    next_cursor: Optional[str] = None
-
 
 class CreditWalletResponse(BaseModel):
     """Credit wallet response."""

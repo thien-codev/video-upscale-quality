@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import Column, String, Integer, BigInteger, Float, Boolean, DateTime, ForeignKey, Text, JSON, Index
+from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, ForeignKey, Text, JSON, Index
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql.expression import false as sql_false
@@ -23,9 +23,7 @@ class User(Base):
     password_hash = Column(String(255), nullable=True)
     # Google OpenID Connect subject ID ("sub" claim); NULL for password-only accounts
     google_sub = Column(String(255), unique=True, nullable=True, index=True)
-    # Sign in with Apple "sub" claim; NULL for accounts that never used Apple (issue #15)
-    apple_sub = Column(String(255), unique=True, nullable=True, index=True)
-    auth_provider = Column(String(50), default="password", nullable=False)  # 'password', 'google' or 'apple'
+    auth_provider = Column(String(50), default="password", nullable=False)  # 'password' or 'google'
     profile_picture_url = Column(String(1024), nullable=True)  # Profile picture from Google or other providers
     is_active = Column(Boolean, default=True)
     is_admin = Column(Boolean, default=False, nullable=False, server_default=sql_false())
@@ -58,59 +56,6 @@ class AuthToken(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
-class Device(Base):
-    """A phone that can receive push notifications (issue #20). One row per push token."""
-
-    __tablename__ = "devices"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    platform = Column(String(16), nullable=False)  # 'ios' (APNs token) | 'android' (FCM token)
-    token = Column(String(512), nullable=False, unique=True)
-    app_version = Column(String(32), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-
-
-class UploadSession(Base):
-    """A resumable upload (issue #19): the client sends the file in chunks at known offsets and
-    can continue after a dropped connection from `offset`. Partial data lives on the API host's
-    disk until POST /uploads/{id}/complete turns it into a job."""
-
-    __tablename__ = "upload_sessions"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
-    # Guest sessions: SHA-256 of the token returned at creation (also becomes the job's token)
-    token_hash = Column(String(64), nullable=True)
-    filename = Column(String(255), nullable=False)
-    file_type = Column(String(50), nullable=False)
-    size = Column(BigInteger, nullable=False)  # declared total size in bytes
-    offset = Column(BigInteger, default=0, nullable=False)  # bytes received so far
-    params = Column(JSON, nullable=False)  # scale, denoise, sharpening, face_enhance_enabled, output_format
-    job_id = Column(UUID(as_uuid=True), nullable=True)  # set once completed (so completing twice is safe)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    expires_at = Column(DateTime, nullable=False, index=True)
-
-
-class RefreshToken(Base):
-    """Rotating refresh token (issue #14). Only its SHA-256 is stored. Each refresh
-    marks the token used and issues one in the same family; reusing a used token
-    revokes the whole family (a stolen token cannot keep working)."""
-
-    __tablename__ = "refresh_tokens"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    family_id = Column(UUID(as_uuid=True), nullable=False, index=True)
-    token_hash = Column(String(64), nullable=False, unique=True, index=True)
-    expires_at = Column(DateTime, nullable=False)
-    used_at = Column(DateTime, nullable=True)
-    revoked_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-
-
 class ProcessingJob(Base):
     """Processing job for upscaling/enhancement. Files live in job storage (local or S3) until retention_until."""
 
@@ -121,10 +66,6 @@ class ProcessingJob(Base):
     # Guest jobs: SHA-256 of the random access token returned at creation (issue #18).
     # The token itself is never stored.
     access_token_hash = Column(String(64), nullable=True, index=True)
-    # Set (once, atomically) when the finished/failed push went out, so a state is announced once (issue #20)
-    push_sent_at = Column(DateTime, nullable=True)
-    # Client-chosen Idempotency-Key (per user and file index), so a retried upload returns the job it made (issue #28)
-    idempotency_key = Column(String(255), nullable=True)
 
     job_type = Column(String(50), nullable=False)  # 'image_upscale', 'video_upscale'
     status = Column(String(50), default="pending", nullable=False, index=True)  # pending, queued, processing, completed, failed
@@ -175,7 +116,6 @@ class ProcessingJob(Base):
         Index("idx_user_status", "user_id", "status"),
         Index("idx_status_created", "status", "created_at"),
         Index("idx_retention_until", "retention_until"),  # For cleanup queries
-        Index("uq_jobs_user_idempotency", "user_id", "idempotency_key", unique=True),
     )
 
     def __repr__(self):
@@ -258,8 +198,7 @@ class CreditTransaction(Base):
     __tablename__ = "credit_transactions"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    # NULL after the account is deleted: the ledger row is kept, anonymized (issue #26)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
     job_id = Column(UUID(as_uuid=True), ForeignKey("processing_jobs.id"), nullable=True)
 
     transaction_type = Column(String(50), nullable=False)  # 'grant', 'reserve', 'consume', 'refund', 'subscription_grant', 'purchase', 'admin_adjustment'
@@ -316,7 +255,7 @@ class Payment(Base):
     __tablename__ = "payments"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)  # NULL after account deletion
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
 
     amount = Column(Float, nullable=False)
     currency = Column(String(3), default="USD", nullable=False)

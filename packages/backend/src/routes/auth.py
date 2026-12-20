@@ -147,6 +147,11 @@ def get_current_user_profile(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     profile = UserResponse.model_validate(user)
     profile.is_admin = is_admin_user(user)
+    wallet = db.query(CreditWallet).filter(CreditWallet.user_id == user.id).first()
+    if wallet:
+        profile.subscription_credits = wallet.subscription_credits
+        profile.purchased_credits = wallet.purchased_credits
+        profile.total_credits = wallet.total_credits
     return profile
 
 
