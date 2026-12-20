@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
+from ..errors import ApiError
 from ..models import User, CreditWallet, CreditTransaction
 from ..schemas import (
     AuthConfigResponse,
@@ -90,9 +91,9 @@ def register(request: UserRegisterRequest, db: Session = Depends(get_db)):
     username = request.username.strip()
 
     if db.query(User).filter(func.lower(User.email) == email).first():
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="User with this email already exists")
+        raise ApiError(409, "email_taken", "User with this email already exists")
     if db.query(User).filter(func.lower(User.username) == username.lower()).first():
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already taken")
+        raise ApiError(409, "username_taken", "Username already taken")
 
     user = User(
         email=email,
@@ -127,10 +128,10 @@ def login(request: UserLoginRequest, db: Session = Depends(get_db)):
 
     # Same error for unknown user, wrong password, and Google-only accounts
     if not user or not verify_password(request.password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
+        raise ApiError(401, "invalid_credentials", "Invalid username or password")
 
     if not user.is_active:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is disabled")
+        raise ApiError(403, "account_disabled", "User account is disabled")
 
     return _token_response(user)
 

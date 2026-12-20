@@ -68,7 +68,7 @@ export const Settings: React.FC<SettingsProps> = ({
         toast.success(`✅ Switched to ${newMode.toUpperCase()} mode`);
         console.log('✅ Mode changed successfully');
       } else {
-        const errorMsg = data?.detail || 'Failed to change mode';
+        const errorMsg = data?.error?.message || data?.detail || 'Failed to change mode';
         toast.error(errorMsg);
         console.error('❌ Error response:', data);
       }

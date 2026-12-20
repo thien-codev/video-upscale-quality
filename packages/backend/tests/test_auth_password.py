@@ -37,9 +37,9 @@ def test_password_is_stored_as_bcrypt_hash(app_client, db_session):
 def test_duplicate_username_and_email_rejected(app_client):
     assert register(app_client).status_code == 201
     r = register(app_client, email="other@example.com", username="ALICE")
-    assert r.status_code == 409 and "Username" in r.json()["detail"]
+    assert r.status_code == 409 and "Username" in r.json()["error"]["message"]
     r = register(app_client, username="bob", email="Alice@Example.com")
-    assert r.status_code == 409 and "email" in r.json()["detail"]
+    assert r.status_code == 409 and "email" in r.json()["error"]["message"]
 
 
 def test_weak_or_overlong_password_rejected(app_client):

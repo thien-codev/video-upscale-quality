@@ -58,7 +58,7 @@ def test_reset_token_works_once(app_client, auth_headers):
 
     # second use of the same link fails
     r = app_client.post(f"{AUTH}/password/reset", json={"token": token, "new_password": "Another99"})
-    assert r.status_code == 400 and r.json()["detail"]["code"] == "invalid_token"
+    assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_token"
     assert login(app_client, "BrandNew42").status_code == 200
 
 
@@ -98,7 +98,7 @@ def test_tokens_are_stored_hashed(app_client, auth_headers, db_session):
 def test_change_password_requires_the_old_password(app_client, auth_headers):
     r = app_client.post(f"{AUTH}/password/change", headers=auth_headers,
                         json={"current_password": "WrongOld1", "new_password": "BrandNew42"})
-    assert r.status_code == 400 and r.json()["detail"]["code"] == "wrong_password"
+    assert r.status_code == 400 and r.json()["error"]["code"] == "wrong_password"
     assert login(app_client, "Secret123").status_code == 200
 
     r = app_client.post(f"{AUTH}/password/change", headers=auth_headers,

@@ -10,6 +10,7 @@ from urllib.parse import quote
 import logging
 
 from ..db import get_db
+from ..errors import ApiError
 from ..security import get_current_user
 from ..models import ProcessingJob, CreditWallet, CreditTransaction
 from ..schemas import ProcessingJobResponse
@@ -101,13 +102,13 @@ def _optional_user_id(request: Request) -> Optional[UUID]:
 
 def _file_type(filename: Optional[str]) -> tuple[str, str]:
     if not filename:
-        raise HTTPException(status_code=400, detail="Filename required")
+        raise ApiError(400, "filename_required", "Filename required")
     ext = Path(filename).suffix.lower().strip('.')
     if ext in settings.allowed_image_formats:
         return "image", "image_upscale"
     if ext in settings.allowed_video_formats:
         return "video", "video_upscale"
-    raise HTTPException(status_code=400, detail=f"Unsupported file format: {ext}")
+    raise ApiError(400, "unsupported_format", f"Unsupported file format: {ext}", format=ext)
 
 
 OUTPUT_FORMATS = {
@@ -133,7 +134,7 @@ def _output_format_for(file_type: str, requested: Optional[str], filename: str) 
 def _validate_scale(file_type: str, scale: int) -> None:
     if scale not in RESOLUTION_LABELS[file_type]:
         detail = "Scale must be 2 (1080p), 3 (2K), or 4 (4K)" if file_type == "video" else "Scale must be 2 (HD), 4 (2K), or 8 (8K)"
-        raise HTTPException(status_code=400, detail=detail)
+        raise ApiError(400, "invalid_scale", detail, scale=scale)
 
 
 def check_plan_limits(db: Session, user_id: Optional[UUID], file_types: list[str], scale: int) -> None:
@@ -475,7 +476,7 @@ async def cancel_job(
         db.refresh(job)
         if job.status == "cancelled":
             return  # already cancelled: nothing more to do, no second refund
-        raise HTTPException(status_code=400, detail="Cannot cancel completed or failed jobs")
+        raise ApiError(409, "job_not_cancellable", "Cannot cancel completed or failed jobs", status=job.status)
 
     db.refresh(job)
     refunded = refund_job(db, job, "job cancelled")
@@ -550,7 +551,7 @@ async def download_result(
         raise HTTPException(status_code=403, detail="Not your job")
 
     if job.status != "completed":
-        raise HTTPException(status_code=400, detail=f"Job status is {job.status}, not completed")
+        raise ApiError(409, "job_not_completed", f"Job status is {job.status}, not completed", status=job.status)
 
     if not job.output_file_path:
         raise HTTPException(status_code=404, detail="Output file not found")
@@ -558,7 +559,7 @@ async def download_result(
     storage = get_storage()
     key = job.output_file_path
     if not storage.exists(key):
-        raise HTTPException(status_code=404, detail="Output file has been deleted")
+        raise ApiError(410, "output_expired", "The result was deleted after the retention period")
 
     # Correct filename (URL-encoded for special chars)
     filename = Path(key).name

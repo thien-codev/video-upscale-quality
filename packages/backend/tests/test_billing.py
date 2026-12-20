@@ -96,13 +96,13 @@ def test_checkout_returns_stripe_url_for_logged_in_user(app_client, auth_headers
 def test_checkout_requires_login_and_valid_plan(app_client, auth_headers, stripe_config, fake_checkout):
     assert app_client.post(f"{BILLING}/checkout", json={"kind": "credits", "pack": "credits_100"}).status_code in (401, 403)
     r = app_client.post(f"{BILLING}/checkout", headers=auth_headers, json={"kind": "subscription", "plan": "free"})
-    assert r.status_code == 400 and r.json()["detail"]["code"] == "unknown_plan"
+    assert r.status_code == 400 and r.json()["error"]["code"] == "unknown_plan"
 
 
 def test_checkout_without_stripe_key_returns_503(app_client, auth_headers):
     r = app_client.post(f"{BILLING}/checkout", headers=auth_headers, json={"kind": "credits", "pack": "credits_100"})
     assert r.status_code == 503
-    assert r.json()["detail"]["code"] == "billing_not_configured"
+    assert r.json()["error"]["code"] == "billing_not_configured"
 
 
 def test_webhook_rejects_bad_or_missing_signature(app_client, auth_headers, stripe_config, db_session):

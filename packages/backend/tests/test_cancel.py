@@ -138,7 +138,7 @@ def test_cannot_cancel_completed_job(app_client, auth_headers, queued, db_sessio
     job_id = r.json()["id"]
     assert run_job(job_id)["status"] == "success"
     r = app_client.post(f"/api/v1/jobs/{job_id}/cancel", headers=auth_headers)
-    assert r.status_code == 400
+    assert r.status_code == 409 and r.json()["error"]["code"] == "job_not_cancellable"
     db_session.expire_all()
     assert db_session.query(CreditTransaction).filter_by(transaction_type="refund").count() == 0
 
