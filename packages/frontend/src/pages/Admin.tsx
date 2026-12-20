@@ -18,6 +18,8 @@ export const Admin: React.FC<AdminProps> = ({ onNavigate, isAuthenticated = fals
   const [stats, setStats] = useState<{ users: number; jobs_by_status: Record<string, number>; credits_outstanding: number } | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [jobs, setJobs] = useState<AdminJob[]>([]);
+  const [usersCursor, setUsersCursor] = useState<string | null>(null);
+  const [jobsCursor, setJobsCursor] = useState<string | null>(null);
   const [jobFilter, setJobFilter] = useState('failed');
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
@@ -29,10 +31,34 @@ export const Admin: React.FC<AdminProps> = ({ onNavigate, isAuthenticated = fals
     try {
       const [s, u, j] = await Promise.all([adminAPI.stats(), adminAPI.users(q), adminAPI.jobs(status)]);
       setStats(s);
-      setUsers(u.users);
-      setJobs(j.jobs);
+      setUsers(u.items);
+      setUsersCursor(u.next_cursor);
+      setJobs(j.items);
+      setJobsCursor(j.next_cursor);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load admin data');
+    }
+  };
+
+  const loadMoreUsers = async () => {
+    if (!usersCursor) return;
+    try {
+      const u = await adminAPI.users(query, usersCursor);
+      setUsers((prev) => [...prev, ...u.items]);
+      setUsersCursor(u.next_cursor);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load more users');
+    }
+  };
+
+  const loadMoreJobs = async () => {
+    if (!jobsCursor) return;
+    try {
+      const j = await adminAPI.jobs(jobFilter, jobsCursor);
+      setJobs((prev) => [...prev, ...j.items]);
+      setJobsCursor(j.next_cursor);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load more jobs');
     }
   };
 
@@ -115,6 +141,7 @@ export const Admin: React.FC<AdminProps> = ({ onNavigate, isAuthenticated = fals
             ))}
           </tbody>
         </table>
+        {usersCursor && <div style={{ marginTop: theme.spacing.md }}><Button size="sm" variant="secondary" onClick={loadMoreUsers}>Load more users</Button></div>}
 
         <h3 style={sectionTitle}>Jobs</h3>
         <div style={{ display: 'flex', gap: theme.spacing.sm, marginBottom: theme.spacing.md }}>
@@ -143,6 +170,7 @@ export const Admin: React.FC<AdminProps> = ({ onNavigate, isAuthenticated = fals
             </tbody>
           </table>
         )}
+        {jobsCursor && <div style={{ marginTop: theme.spacing.md }}><Button size="sm" variant="secondary" onClick={loadMoreJobs}>Load more jobs</Button></div>}
       </main>
     </div>
   );

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Header, Button, Input } from '../components';
+import { Header, Input } from '../components';
 import { theme } from '../theme';
 import { authAPI, GOOGLE_LOGIN_URL } from '../services/api';
 

@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Header, Button } from '../components';
 import { theme } from '../theme';
-import toast from 'react-hot-toast';
 import { API_URL } from '../services/api';
 import { AccountSecurity } from '../components/AccountSecurity';
 
@@ -19,7 +18,6 @@ export const Settings: React.FC<SettingsProps> = ({
   user,
 }) => {
   const [upscaleMode, setUpscaleMode] = useState<'cpu' | 'gpu'>('cpu');
-  const [isLoading, setIsLoading] = useState(false);
 
   // Fetch current mode on mount
   useEffect(() => {
@@ -28,55 +26,13 @@ export const Settings: React.FC<SettingsProps> = ({
 
   const fetchCurrentMode = async () => {
     try {
-      const response = await fetch(`${API_URL}/jobs/settings/upscale-mode`, {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`,
-        },
-      });
+      const response = await fetch(`${API_URL}/app/config`);
       if (response.ok) {
         const data = await response.json();
-        setUpscaleMode(data.mode || 'cpu');
+        setUpscaleMode(data?.processing?.upscale_mode === 'gpu' ? 'gpu' : 'cpu');
       }
-    } catch (error) {
-      console.log('Could not fetch mode (endpoint may not exist yet)');
-    }
-  };
-
-  const handleModeChange = async (newMode: 'cpu' | 'gpu') => {
-    if (newMode === upscaleMode) {
-      return; // Already in this mode
-    }
-
-    setIsLoading(true);
-    console.log('🔄 Changing mode to:', newMode);
-
-    try {
-      const response = await fetch(`${API_URL}/jobs/settings/upscale-mode`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ mode: newMode }),
-      });
-
-      console.log('📡 Response status:', response.status);
-      const data = await response.json();
-      console.log('📡 Response data:', data);
-
-      if (response.ok) {
-        setUpscaleMode(newMode);
-        toast.success(`✅ Switched to ${newMode.toUpperCase()} mode`);
-        console.log('✅ Mode changed successfully');
-      } else {
-        const errorMsg = data?.error?.message || data?.detail || 'Failed to change mode';
-        toast.error(errorMsg);
-        console.error('❌ Error response:', data);
-      }
-    } catch (error) {
-      console.error('❌ Error changing mode:', error);
-      toast.error('Error: Could not connect to backend');
-    } finally {
-      setIsLoading(false);
+    } catch {
+      // Keep the default; the page only displays the mode
     }
   };
 
@@ -138,7 +94,7 @@ export const Settings: React.FC<SettingsProps> = ({
               fontSize: '14px',
             }}
           >
-            Choose between cost-effective CPU processing or fast GPU acceleration.
+            The processing mode is set by the server (the UPSCALE_MODE setting). It is shown here for information and cannot be changed from this page.
           </p>
 
           {/* Mode Toggle */}
@@ -151,16 +107,15 @@ export const Settings: React.FC<SettingsProps> = ({
           >
             {/* CPU Option */}
             <div
-              onClick={() => !isLoading && handleModeChange('cpu')}
+              data-testid="mode-cpu"
               style={{
                 flex: 1,
                 border: `2px solid ${upscaleMode === 'cpu' ? theme.colors.primary : theme.colors.border}`,
                 borderRadius: theme.borderRadius,
                 padding: theme.spacing.lg,
-                cursor: isLoading ? 'not-allowed' : 'pointer',
+                cursor: 'default',
                 backgroundColor: upscaleMode === 'cpu' ? '#f0f7ff' : 'white',
                 transition: 'all 0.2s',
-                opacity: isLoading ? 0.6 : 1,
               }}
             >
               <div
@@ -198,16 +153,15 @@ export const Settings: React.FC<SettingsProps> = ({
 
             {/* GPU Option */}
             <div
-              onClick={() => !isLoading && handleModeChange('gpu')}
+              data-testid="mode-gpu"
               style={{
                 flex: 1,
                 border: `2px solid ${upscaleMode === 'gpu' ? theme.colors.primary : theme.colors.border}`,
                 borderRadius: theme.borderRadius,
                 padding: theme.spacing.lg,
-                cursor: isLoading ? 'not-allowed' : 'pointer',
+                cursor: 'default',
                 backgroundColor: upscaleMode === 'gpu' ? '#f0f7ff' : 'white',
                 transition: 'all 0.2s',
-                opacity: isLoading ? 0.6 : 1,
               }}
             >
               <div
@@ -258,10 +212,10 @@ export const Settings: React.FC<SettingsProps> = ({
               <strong>Current Mode:</strong> {upscaleMode === 'cpu' ? '🖥️ CPU (Cost-effective)' : '⚡ GPU (Fast)'}
             </div>
             <div style={{ marginBottom: theme.spacing.sm }}>
-              <strong>Recommendation:</strong> Start with CPU mode to reduce costs. Switch to GPU as usage grows.
+              <strong>Recommendation:</strong> CPU mode keeps costs low; GPU mode is faster. Ask the server administrator to change UPSCALE_MODE to switch.
             </div>
             <div style={{ color: theme.colors.textMuted, fontSize: '12px' }}>
-              💡 This setting affects all new upscaling jobs. Already running jobs will continue on their original mode.
+              💡 The mode applies to every job the server runs.
             </div>
           </div>
         </div>

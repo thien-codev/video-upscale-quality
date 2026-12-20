@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Home } from './pages/Home';
 import { Uploading } from './pages/Uploading';
 import { Uploaded } from './pages/Uploaded';

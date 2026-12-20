@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 
 /**
  * Upscaling Logic Tests
@@ -96,25 +96,25 @@ describe('Upscaling Scale Logic', () => {
 
   describe('Scale Options by File Type', () => {
     it('should allow 2x, 4x, 8x for images', () => {
-      const fileType = 'image';
+      const fileType: string = 'image';
       const allowedScales = fileType === 'Video' ? [2, 3, 4] : [2, 4, 8];
       expect(allowedScales).toEqual([2, 4, 8]);
     });
 
     it('should allow 2x, 3x, 4x for videos', () => {
-      const fileType = 'Video';
+      const fileType: string = 'Video';
       const allowedScales = fileType === 'Video' ? [2, 3, 4] : [2, 4, 8];
       expect(allowedScales).toEqual([2, 3, 4]);
     });
 
     it('should not allow 8x for videos', () => {
-      const fileType = 'Video';
+      const fileType: string = 'Video';
       const allowedScales = fileType === 'Video' ? [2, 3, 4] : [2, 4, 8];
       expect(allowedScales).not.toContain(8);
     });
 
     it('should not allow 3x for images', () => {
-      const fileType = 'image';
+      const fileType: string = 'image';
       const allowedScales = fileType === 'Video' ? [2, 3, 4] : [2, 4, 8];
       expect(allowedScales).not.toContain(3);
     });
@@ -180,21 +180,22 @@ describe('Upscaling Scale Logic', () => {
     it('should estimate ~4x file size for 2x upscaling', () => {
       const originalSize = 553; // KB
       const scale = 2;
-      const estimatedSize = originalSize * 4; // pixels * compression
-      expect(estimatedSize).toBeLessThan(600); // Should be ~2000-2200KB max
+      // 2x per side = 4x the pixels, so about 4x the bytes (553 KB -> ~2212 KB)
+      const estimatedSize = originalSize * scale * scale;
+      expect(estimatedSize).toBeGreaterThan(2000);
+      expect(estimatedSize).toBeLessThan(2500);
     });
 
     it('should estimate ~16x file size for 4x upscaling', () => {
       const originalSize = 553; // KB
       const scale = 4;
-      const estimatedSize = originalSize * 16; // pixels * compression
+      const estimatedSize = originalSize * scale * scale; // 16x the pixels
       expect(estimatedSize).toBeLessThan(10000); // Should be ~8000-9000KB
     });
 
     it('should detect if output is too large', () => {
       const originalSize = 553; // KB
       const actualSize = 15000; // KB (what user got)
-      const scale = 2;
       const expectedMax = originalSize * 6; // Allow 6x for 2x upscaling with overhead
       const isTooLarge = actualSize > expectedMax;
       expect(isTooLarge).toBe(true); // 15MB is definitely too large

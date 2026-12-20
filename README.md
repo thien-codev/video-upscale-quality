@@ -1,216 +1,125 @@
-# AI Media Studio - Professional Upscaling Platform
+# AI Media Studio
 
-A modern web application for upscaling images and videos with AI, built with **FastAPI** (Python) backend and **vanilla HTML/CSS/JS** frontend.
+Web app for upscaling images and videos. **FastAPI** + **Celery** backend, **React + Vite + TypeScript** frontend, and upscaling scripts in `scripts/` that the worker runs.
 
-## 🎯 Tech Stack
+## Tech stack
 
-- **Backend**: FastAPI + Python + Celery + Real-ESRGAN MLX
-- **Frontend**: Vanilla HTML/CSS/JS (Barlow typography, responsive design)
-- **Storage**: Local filesystem (no S3/database needed)
-- **Authentication**: JWT tokens
-- **Job Processing**: Async Celery workers
+- **Backend**: FastAPI, SQLAlchemy + Alembic, Celery with Redis (`packages/backend`)
+- **Frontend**: React 18, Vite, TypeScript, Tailwind (`packages/frontend`)
+- **Upscaling**: `scripts/image` and `scripts/video` (Pillow/FFmpeg in CPU mode, Real-ESRGAN MLX in GPU mode on Apple Silicon)
+- **Storage**: local disk or any S3-compatible bucket (`STORAGE_BACKEND`)
+- **Auth**: email and password, JWT access tokens with rotating refresh tokens
 
-## 🚀 Quick Start
+## Run everything with Docker
 
-### Prerequisites
 ```bash
-# Python 3.9+
-# Backend dependencies: FastAPI, Celery, Real-ESRGAN
+docker compose up --build
 ```
 
-### 1. Backend Setup
+- API: http://localhost:5001 (docs at http://localhost:5001/docs)
+- Frontend: http://localhost:8080
+
+This starts Postgres, Redis, an S3-compatible store, the migrations, the API, a Celery worker, Celery beat and the frontend.
+
+## Run locally without Docker
+
+Requirements: Python 3.10+, Node 18+, FFmpeg, and Redis (only to process jobs).
+
+### 1. Backend
 
 ```bash
 cd packages/backend
 python -m venv venv
-source venv/bin/activate  # or `venv\Scripts\activate` on Windows
-
-# Install dependencies
+source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
+cp .env.example .env              # optional; the defaults use SQLite
 
-# Start API server
-python main.py  # Runs on http://localhost:5001
+# API on http://localhost:5001
+PYTHONPATH=. UPSCALE_MODE=cpu python -m uvicorn src.main:app --port 5001
 ```
 
-### 2. Frontend (Served by Backend)
-
-The frontend is automatically served by FastAPI via `StaticFiles` middleware.
-
-**Access**: http://localhost:5001
-
-## 📁 Project Structure
-
-```
-upscale-video-4k/
-├── packages/
-│   ├── backend/
-│   │   └── src/
-│   │       ├── app.py           # FastAPI app factory
-│   │       ├── main.py          # Entry point
-│   │       ├── config.py        # Settings
-│   │       ├── db.py            # Database init
-│   │       ├── models.py        # SQLAlchemy models
-│   │       ├── schemas.py       # Pydantic schemas
-│   │       ├── utils.py         # Utility functions
-│   │       ├── workers.py       # Celery workers
-│   │       ├── celery_app.py    # Celery config
-│   │       └── routes/
-│   │           ├── auth.py      # Login/Register/Logout
-│   │           └── jobs.py      # Upload/List/Delete/Download
-│   │
-│   └── frontend/
-│       ├── index.html           # Main app (all-in-one file)
-│       └── final-design.html    # Backup reference
-│
-└── README.md
-```
-
-## 🔌 API Endpoints
-
-### Authentication (`/api/v1/auth/`)
-- `POST /register` - Create account
-- `POST /login` - Login and get JWT
-- `POST /logout` - Logout
-
-### Jobs (`/api/v1/jobs/`)
-- `GET /` - List user's jobs
-- `POST /create` - Create upscaling job (file upload)
-- `DELETE /{job_id}` - Delete job
-- `GET /{job_id}/download` - Download result
-
-## 🎨 Frontend Features
-
-✅ **Professional Design**
-- Barlow & Barlow Condensed typography
-- Light gray background (#f2f2f3) with blue accents (#5980a6)
-- Responsive layout (mobile-first)
-- Light/dark theme support
-
-✅ **User Flows**
-1. 🏠 **Home** - Upload images/videos
-2. 🎬 **Workspace** - Configure upscaling settings
-3. ⚙️ **Processing** - Real-time progress tracking
-4. 📊 **Results** - Compare original vs enhanced
-5. 💾 **Download** - Export upscaled media
-
-✅ **Features**
-- File upload (drag-and-drop, file picker)
-- Plan selection (Free/Pro tier)
-- Enhancement settings (factor, denoising, sharpening)
-- Face enhancement toggle
-- Real-time progress visualization
-- Comparison preview (slider mode)
-- Download upscaled files
-
-## 🔒 Authentication
-
-**Demo Account**:
-```
-Email: test@example.com
-Password: TestPassword123
-```
-
-Tokens are stored in localStorage and sent with API requests.
-
-## 📊 Upscaling Scales
-
-- **Free Tier**: 2× upscaling
-- **Pro Tier**: 2×, 4×, 8× upscaling + 2K/4K export
-
-## ⚡ Performance
-
-- **Local filesystem storage** - Fast, no cloud latency
-- **Async job processing** - Celery workers handle upscaling
-- **Real-time progress** - WebSocket or polling
-- **Compressed responses** - GZip middleware enabled
-
-## 🧪 Testing
+Jobs are processed by a Celery worker, so start Redis and a worker in two more terminals:
 
 ```bash
-# Start backend
-cd packages/backend
-python main.py
-
-# Open browser
-http://localhost:5001
-
-# Manual testing workflow:
-# 1. Click "Upload Image" button
-# 2. Select an image file
-# 3. Configure settings (factor, denoising, etc.)
-# 4. Click "Enhance" to start processing
-# 5. Watch progress bar fill
-# 6. Download result when complete
+redis-server
+cd packages/backend && source venv/bin/activate
+PYTHONPATH=. UPSCALE_MODE=cpu celery -A src.celery_app worker --loglevel=INFO
+# optional: hourly cleanup of expired files
+PYTHONPATH=. celery -A src.celery_app beat --loglevel=INFO
 ```
 
-## 📝 Development
+`UPSCALE_MODE=cpu` uses Pillow and FFmpeg and works anywhere. `UPSCALE_MODE=gpu` needs Apple Silicon and the Real-ESRGAN MLX setup (see `CPU_GPU_MODE_CONFIG.md`). The server reports its mode; it cannot be changed from the Settings page.
 
-### Adding a Backend Route
-
-1. Create handler in `src/routes/`
-2. Add Pydantic schema in `src/schemas.py`
-3. Include router in `src/app.py`
-4. Test with curl/Postman
-
-### Modifying Frontend
-
-1. Edit `packages/frontend/index.html`
-2. All CSS is embedded in the HTML file
-3. Reload at http://localhost:5001
-
-## 🚢 Deployment
-
-### Docker
+### 2. Frontend
 
 ```bash
-# Build backend
-cd packages/backend
-docker build -t upscale-api:latest .
-
-# Run
-docker run -p 5001:5001 upscale-api:latest
+cd packages/frontend
+npm install
+npm run dev                       # http://localhost:5173
 ```
 
-### Environment Variables
+The dev server talks to `http://localhost:5001/api/v1`. Set `VITE_API_URL` to use another API.
 
-Create `.env` in `packages/backend/`:
-```
-API_HOST=0.0.0.0
-API_PORT=5001
-API_ENV=development
-JWT_SECRET=your-secret-key
-DATABASE_URL=sqlite:///upscale.db
-CORS_ORIGINS=["*"]
-```
-
-## 📚 Documentation
-
-- **API Docs**: http://localhost:5001/docs (Swagger UI)
-- **ReDoc**: http://localhost:5001/redoc
-- **OpenAPI Schema**: http://localhost:5001/openapi.json
-
-## 🤝 Contributing
+## Tests and checks
 
 ```bash
-# 1. Create feature branch
-git checkout -b feature/my-feature
+# Backend
+cd packages/backend && pip install -r requirements-dev.txt
+python -m pytest
 
-# 2. Make changes
-# 3. Test locally
-# 4. Commit with attribution
-git commit -m "feat: add my feature
-
-Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
-
-# 5. Push
-git push origin feature/my-feature
+# Frontend
+cd packages/frontend
+npx tsc --noEmit                  # type check
+npx vitest run                    # unit tests
+npm run build                     # type check + production build
 ```
 
-## 📄 License
+## Project structure
 
-See LICENSE file in root directory.
+```
+packages/
+  backend/
+    src/
+      app.py, main.py     FastAPI app and entry point
+      config.py, db.py    settings and database
+      models.py           SQLAlchemy models
+      routes/             auth, jobs, uploads, billing, admin, ...
+      processors/         wrappers around the upscaling scripts
+      workers.py          Celery job tasks
+      tasks.py            hourly cleanup task (Celery beat)
+    alembic/              database migrations
+    tests/                pytest suite
+  frontend/
+    src/pages/            Home, Workspace, Processing, Results, History, Settings, Admin
+    src/services/api.ts   API client
+scripts/                  image and video upscaling scripts
+docker-compose.yml        full stack
+```
 
----
+## API
 
-**Last Updated**: 2026-12-01  
-**Status**: Production Ready ✅
+Interactive docs: http://localhost:5001/docs (OpenAPI at `/openapi.json`). Main endpoints under `/api/v1`:
+
+- `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`
+- `POST /jobs` (one file) and `POST /jobs/batch` (several files)
+- `GET /jobs` (cursor pagination), `GET /jobs/{id}`, `POST /jobs/{id}/cancel`, `DELETE /jobs/{id}`
+- `GET /jobs/{id}/download`
+- `GET /jobs/credits/wallet`, `GET /jobs/credits/transactions`
+- `GET /app/config` (features, limits and the server's processing mode)
+
+Mobile client notes are in `packages/backend/docs/MOBILE_API.md`.
+
+## Upscaling scales
+
+| Type  | Free (not signed in) | Signed in (plan limits apply) |
+|-------|----------------------|-------------------------------|
+| Image | 2x (HD)              | 2x HD, 4x 2K, 8x 8K           |
+| Video | 2x (1080p)           | 2x 1080p, 3x 2K, 4x 4K        |
+
+## Configuration
+
+Settings are read from environment variables or `packages/backend/.env`. See `packages/backend/.env.example` for the full list. Never commit `.env`.
+
+## License
+
+See the LICENSE file.

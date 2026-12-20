@@ -26,15 +26,11 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
     if (!img || !container) return;
 
     const containerRect = container.getBoundingClientRect();
-    const naturalWidth = img.naturalWidth;
-    const naturalHeight = img.naturalHeight;
     const displayedWidth = img.width;
     const displayedHeight = img.height;
 
     if (displayedWidth === 0 || displayedHeight === 0) return;
 
-    const containerAspect = containerRect.width / containerRect.height;
-    const imageAspect = naturalWidth / naturalHeight;
 
     let visibleWidth = displayedWidth;
     let visibleHeight = displayedHeight;
