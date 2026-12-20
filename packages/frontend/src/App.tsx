@@ -210,7 +210,7 @@ function App() {
       // Poll for job completion in background
       const completedJob = await jobsAPI.pollJobStatus(jobResponse.id);
       setState((prev) => ({ ...prev, currentJob: completedJob }));
-      navigate('results');
+      navigate(completedJob.status === 'cancelled' ? 'history' : 'results');
     } catch (error) {
       console.error('Processing error:', error);
       alert('Error processing file: ' + (error instanceof Error ? error.message : 'Unknown error'));

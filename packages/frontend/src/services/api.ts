@@ -270,7 +270,7 @@ export const jobsAPI = {
         try {
           const job = await jobsAPI.getJob(jobId);
           console.log(`Job status: ${job.status}, output: ${job.output_file_path}`);
-          if (job.status === 'completed' || job.status === 'failed') {
+          if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
             console.log('Job finished:', job);
             resolve(job);
           } else {

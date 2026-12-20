@@ -92,9 +92,11 @@ def run_command(
     timeout: Optional[float] = None,
     poll_interval: float = 0.5,
     cancel_check_interval: float = 1.0,
+    heartbeat_seconds: float = 10.0,
 ) -> RunResult:
-    """Run cmd; call on_progress(percent, eta_seconds) as progress arrives and
-    poll should_cancel() about once a second."""
+    """Run cmd; call on_progress(percent, eta_seconds) as progress arrives (and
+    at least every heartbeat_seconds once there is progress, with a fresh ETA),
+    and poll should_cancel() about once a second."""
     start = time.time()
     proc = subprocess.Popen(
         cmd,
@@ -118,9 +120,23 @@ def run_command(
     last_pct: Optional[int] = None
     last_eta: Optional[float] = None
     last_cancel_check = 0.0
+    last_report = 0.0
+    last_eta_at = 0.0
+
+    def report():
+        nonlocal last_report
+        eta = last_eta
+        if eta is not None:  # the script's ETA ages while we wait for the next line
+            eta = max(0.0, eta - (time.time() - last_eta_at))
+        elif last_pct:  # estimate from elapsed time
+            elapsed = time.time() - start
+            eta = elapsed * (100 - last_pct) / last_pct
+        last_report = time.time()
+        result.progress_updates.append((round(last_report - start, 1), last_pct, None if eta is None else round(eta)))
+        on_progress(last_pct, eta)
 
     def drain():
-        nonlocal last_pct, last_eta
+        nonlocal last_pct, last_eta, last_eta_at
         changed = False
         while True:
             try:
@@ -138,14 +154,11 @@ def run_command(
             m = ETA_RE.search(line)
             if m:
                 last_eta = float(m.group(1))
+                last_eta_at = time.time()
                 changed = True
-        if changed and on_progress and last_pct is not None:
-            eta = last_eta
-            if eta is None and last_pct and last_pct > 0:  # estimate from elapsed time
-                elapsed = time.time() - start
-                eta = elapsed * (100 - last_pct) / last_pct
-            result.progress_updates.append((round(time.time() - start, 1), last_pct, eta))
-            on_progress(last_pct, eta)
+        if on_progress and last_pct is not None:
+            if changed or time.time() - last_report >= heartbeat_seconds:
+                report()
 
     while True:
         finished = proc.poll() is not None
