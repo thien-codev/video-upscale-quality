@@ -322,7 +322,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             accept="image/*,video/*"
             multiple
             style={{ display: 'none' }}
-            onChange={(e) => {
+            onChange={() => {
               // In a real app, this would add more files to process
             }}
           />
@@ -420,7 +420,6 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                         height: '100%',
                         objectFit: 'contain',
                         userSelect: 'none',
-                        WebkitUserDrag: 'none',
                       }}
                       onLoad={updateImageBounds}
                     />
@@ -438,7 +437,6 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                         objectFit: 'contain',
                         clipPath: `inset(0 0 0 ${sliderPosition}%)`,
                         userSelect: 'none',
-                        WebkitUserDrag: 'none',
                       }}
                     />
                   </div>
@@ -743,7 +741,6 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     height: '100%',
                     objectFit: 'contain',
                     userSelect: 'none',
-                    WebkitUserDrag: 'none',
                   }}
                 />
 
@@ -760,7 +757,6 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     objectFit: 'contain',
                     clipPath: `inset(0 0 0 ${sliderPosition}%)`,
                     userSelect: 'none',
-                    WebkitUserDrag: 'none',
                   }}
                 />
               </div>

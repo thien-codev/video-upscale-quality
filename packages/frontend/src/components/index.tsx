@@ -70,9 +70,10 @@ interface HeaderProps {
   user?: { username: string; email: string; profile_picture_url?: string | null; is_admin?: boolean } | null;
   onLogout?: () => void;
   onNavigate?: (page: string) => void;
+  style?: React.CSSProperties;
 }
 
-export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSignIn, isAuthenticated = false, user, onLogout, onNavigate }) => {
+export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSignIn, isAuthenticated = false, user, onLogout, onNavigate, style }) => {
   return (
     <header
       style={{
@@ -87,6 +88,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSign
         backgroundColor: 'white',
         flexWrap: 'wrap',
         overflow: 'hidden',
+        ...style,
       }}
     >
       <style>{`
@@ -180,13 +182,13 @@ export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSign
                 <img
                   src={user.profile_picture_url}
                   alt={user.username || user.email}
+                  title={user.email}
                   style={{
                     width: '32px',
                     height: '32px',
                     borderRadius: '50%',
                     flexShrink: 0,
                     objectFit: 'cover',
-                    title: user.email,
                   }}
                 />
               ) : (
@@ -203,8 +205,8 @@ export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSign
                     fontWeight: 600,
                     fontSize: '14px',
                     flexShrink: 0,
-                    title: user.email,
                   }}
+                  title={user.email}
                 >
                   {user.username ? user.username[0].toUpperCase() : user.email[0].toUpperCase()}
                 </div>
