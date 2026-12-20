@@ -53,8 +53,9 @@ def test_409_conflict(app_client):
 
 def test_422_validation_error_lists_fields(app_client):
     err = _assert_shape(app_client.post("/api/v1/auth/register", json={"username": "x"}), 422, "validation_error")
-    assert isinstance(err["details"], list) and err["details"]
-    assert {"loc", "msg", "type"} <= set(err["details"][0])
+    fields = err["details"]["fields"]
+    assert isinstance(fields, list) and fields
+    assert {"loc", "msg", "type"} <= set(fields[0])
 
 
 def test_500_unhandled_error_is_wrapped(app_client, monkeypatch):

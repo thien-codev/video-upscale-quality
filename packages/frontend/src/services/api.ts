@@ -124,8 +124,9 @@ const errorMessage = async (response: Response, fallback: string): Promise<strin
     const body = await response.json();
     // Server error shape: {error: {code, message, details}}
     if (body.error && typeof body.error.message === 'string') {
-      if (body.error.code === 'validation_error' && Array.isArray(body.error.details) && body.error.details.length > 0) {
-        return body.error.details.map((d: { msg?: string }) => d.msg || '').filter(Boolean).join('. ') || body.error.message;
+      const fields = body.error.details?.fields;
+      if (body.error.code === 'validation_error' && Array.isArray(fields) && fields.length > 0) {
+        return fields.map((d: { msg?: string }) => d.msg || '').filter(Boolean).join('. ') || body.error.message;
       }
       return body.error.message;
     }
