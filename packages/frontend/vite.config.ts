@@ -26,9 +26,10 @@ export default defineConfig({
     sourcemap: true,
     rollupOptions: {
       output: {
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom'],
-          'vendor-ui': ['react-hot-toast', 'react-router-dom'],
+        // react, react-dom and their scheduler must stay in one chunk; splitting
+        // them apart breaks the production bundle (blank page, React internals undefined)
+        manualChunks(id) {
+          if (id.includes('node_modules')) return 'vendor';
         },
       },
     },
