@@ -39,7 +39,10 @@ def safe_filename(name: str) -> str:
 
 
 def input_key(job_id, filename: str) -> str:
-    return f"jobs/{job_id}/input/{safe_filename(filename)}"
+    """The stored name is fixed ("source" + the file's extension): no user text is in it.
+    The original filename lives only in the database (ProcessingJob.input_filename)."""
+    ext = re.sub(r"[^a-z0-9]", "", Path(filename or "").suffix.lower())[:8]
+    return f"jobs/{job_id}/input/source{'.' + ext if ext else ''}"
 
 
 def output_key(job_id, filename: str) -> str:
