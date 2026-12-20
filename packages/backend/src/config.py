@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     apple_iap_environment: str = "sandbox"  # sandbox | production
     google_play_package_name: Optional[str] = None
     google_play_service_account_file: Optional[str] = None  # service account JSON path
+    google_play_notification_secret: Optional[str] = None  # ?secret= on the Pub/Sub push URL for refunds
     # credits granted per store product id, e.g. {"credits_100": 100, "credits_500": 500}
     iap_credit_products: dict[str, int] = {"credits_100": 100, "credits_500": 500, "credits_1500": 1500}
 
