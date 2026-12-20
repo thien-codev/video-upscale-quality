@@ -11,7 +11,7 @@ import logging
 
 from ..db import get_db
 from ..errors import ApiError
-from ..security import get_current_user
+from ..security import get_current_user, get_optional_user
 from ..models import ProcessingJob, CreditWallet, CreditTransaction
 from ..schemas import ProcessingJobResponse
 from ..config import get_settings
@@ -83,21 +83,6 @@ ANONYMOUS_SCALES = {"image": {2}, "video": {2}}
 
 def _limit_error(status_code: int, code: str, message: str, **extra) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message, **extra})
-
-
-def _optional_user_id(request: Request) -> Optional[UUID]:
-    """User id from a valid Bearer token, or None (anonymous free tier)."""
-    auth_header = request.headers.get("authorization")
-    if not auth_header:
-        return None
-    try:
-        from ..security import verify_token
-        scheme, credentials_str = auth_header.split(" ", 1)
-        if scheme.lower() == "bearer":
-            return verify_token(credentials_str)["user_id"]
-    except Exception as e:
-        logger.warning(f"Auth failed: {e}")
-    return None
 
 
 def _file_type(filename: Optional[str]) -> tuple[str, str]:
@@ -334,6 +319,7 @@ async def create_job(
     sharpening: int = Form(0),  # 0-100 slider value
     face_enhance_enabled: bool = Form(False),
     output_format: str = Form("png"),  # png, jpg, webp for images; mp4, webm, mov for videos
+    user_id: Optional[UUID] = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
     """
@@ -345,7 +331,6 @@ async def create_job(
     Errors carry a code: login_required (401), insufficient_credits (402),
     plan_resolution_limit (403), concurrent_job_limit (429).
     """
-    user_id = _optional_user_id(request)
     logger.info(f"Job creation: scale={scale}, denoise={denoise}, sharpening={sharpening}, user_id={user_id}")
     try:
         return create_jobs(db, user_id, [file], scale, denoise, sharpening, face_enhance_enabled, output_format)[0]
@@ -365,6 +350,7 @@ async def create_batch(
     sharpening: int = Form(0),
     face_enhance_enabled: bool = Form(False),
     output_format: str = Form("png"),
+    user_id: Optional[UUID] = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
     """
@@ -376,7 +362,6 @@ async def create_batch(
     """
     if not files:
         raise HTTPException(status_code=400, detail="At least one file is required")
-    user_id = _optional_user_id(request)
     logger.info(f"Batch creation: {len(files)} file(s), scale={scale}, user_id={user_id}")
     try:
         jobs = create_jobs(db, user_id, files, scale, denoise, sharpening, face_enhance_enabled, output_format)
@@ -578,26 +563,10 @@ async def download_result(
 
 @router.get("/credits/wallet")
 async def get_user_credits(
-    request: Request,
+    user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Get user's credit wallet balance. Requires authentication."""
-    auth_header = request.headers.get("authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authentication required")
-
-    try:
-        from ..security import verify_token
-        scheme, credentials_str = auth_header.split(" ", 1)
-        if scheme.lower() != "bearer":
-            raise HTTPException(status_code=401, detail="Invalid auth scheme")
-
-        token_data = verify_token(credentials_str)
-        user_id = token_data["user_id"]
-    except Exception as e:
-        logger.warning(f"Auth failed: {e}")
-        raise HTTPException(status_code=401, detail="Invalid token")
-
     wallet = db.query(CreditWallet).filter(CreditWallet.user_id == user_id).first()
     if not wallet:
         wallet = CreditWallet(user_id=user_id, subscription_credits=0.0, purchased_credits=0.0)
@@ -651,28 +620,12 @@ async def estimate_credits(
 
 @router.get("/credits/transactions")
 async def get_credit_transactions(
-    request: Request,
     limit: int = 50,
     offset: int = 0,
+    user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Get user's credit transaction history. Requires authentication."""
-    auth_header = request.headers.get("authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authentication required")
-
-    try:
-        from ..security import verify_token
-        scheme, credentials_str = auth_header.split(" ", 1)
-        if scheme.lower() != "bearer":
-            raise HTTPException(status_code=401, detail="Invalid auth scheme")
-
-        token_data = verify_token(credentials_str)
-        user_id = token_data["user_id"]
-    except Exception as e:
-        logger.warning(f"Auth failed: {e}")
-        raise HTTPException(status_code=401, detail="Invalid token")
-
     transactions = db.query(CreditTransaction).filter(
         CreditTransaction.user_id == user_id
     ).order_by(
