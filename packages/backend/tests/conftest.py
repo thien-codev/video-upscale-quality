@@ -62,6 +62,7 @@ def queued(monkeypatch):
 
     monkeypatch.setattr(jobs_routes, "process_image_upscale", _Fake("image"))
     monkeypatch.setattr(jobs_routes, "process_video_upscale", _Fake("video"))
+    monkeypatch.setattr(jobs_routes, "_revoke_task", lambda job_id: sent.append(f"revoked:{job_id}"))
     return sent
 
 

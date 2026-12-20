@@ -18,6 +18,7 @@ from ..utils import get_supported_scales as get_scales_for_type, get_target_reso
 from ..credits import FACE_ENHANCE_AVAILABLE, calculate_job_credits, format_credits_breakdown
 from ..storage import get_storage, input_key, job_prefix
 from ..plans import get_user_plan
+from ..ledger import refund_job
 from sqlalchemy.orm import Session
 from ..workers import process_image_upscale, process_video_upscale
 
@@ -200,8 +201,19 @@ def _reserve_credits(db: Session, user_id: UUID, job: ProcessingJob, file_size_m
 
 def _queue(job: ProcessingJob) -> None:
     task = process_video_upscale if job.job_type == "video_upscale" else process_image_upscale
-    task.delay(str(job.id))
+    # The Celery task id is the job id, so cancel can revoke it without a lookup
+    task.apply_async(args=[str(job.id)], task_id=str(job.id))
     logger.info(f"Queued {job.job_type} job: {job.id}")
+
+
+def _revoke_task(job_id: UUID) -> None:
+    """Drop a queued task so a worker never starts it. A running task stops by
+    itself: the worker sees the cancelled status and kills its subprocess."""
+    try:
+        from ..celery_app import celery_app
+        celery_app.control.revoke(str(job_id))
+    except Exception as e:
+        logger.warning(f"Could not revoke task {job_id}: {e}")
 
 
 def create_jobs(
@@ -280,10 +292,9 @@ def create_jobs(
             _queue(job)
         except Exception as e:
             logger.error(f"Failed to queue job {job.id}: {e}")
-            from ..workers import _refund_credits
             job.status = "failed"
             job.error_message = "Failed to queue processing job"
-            _refund_credits(db, job, "could not queue the job")
+            refund_job(db, job, "could not queue the job")
             db.commit()
             raise HTTPException(status_code=503, detail={"code": "queue_unavailable", "message": "Failed to queue job"})
     for job in jobs:
@@ -416,7 +427,11 @@ async def cancel_job(
     user_id: UUID = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Cancel a pending or processing job."""
+    """Cancel a pending or processing job.
+
+    The job is marked cancelled and its reserved credits are refunded (once,
+    with a 'refund' ledger row). A queued task is revoked; a running worker
+    notices within about a second and kills the script and its ffmpeg."""
     job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
 
     if not job:
@@ -425,11 +440,26 @@ async def cancel_job(
     if job.user_id and job.user_id != user_id:
         raise HTTPException(status_code=403, detail="Not your job")
 
-    if job.status not in ["pending", "queued", "processing"]:
+    # Atomic: only one of cancel / completion / failure can move the job out of an active state
+    changed = db.query(ProcessingJob).filter(
+        ProcessingJob.id == job_id, ProcessingJob.status.in_(ACTIVE_STATUSES)
+    ).update({
+        ProcessingJob.status: "cancelled",
+        ProcessingJob.completed_at: datetime.utcnow(),
+        ProcessingJob.estimated_remaining_seconds: None,
+    }, synchronize_session=False)
+    if not changed:
+        db.rollback()
+        db.refresh(job)
+        if job.status == "cancelled":
+            return  # already cancelled: nothing more to do, no second refund
         raise HTTPException(status_code=400, detail="Cannot cancel completed or failed jobs")
 
-    job.status = "cancelled"
+    db.refresh(job)
+    refunded = refund_job(db, job, "job cancelled")
     db.commit()
+    _revoke_task(job.id)
+    logger.info(f"Job {job_id} cancelled by user {user_id}; refunded={refunded}")
 
 
 @router.delete("/{job_id}", status_code=204)

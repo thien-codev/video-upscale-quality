@@ -1,9 +1,7 @@
 """Celery background worker tasks for processing jobs."""
 
 import logging
-import subprocess
 import sys
-import time
 from pathlib import Path
 from datetime import datetime
 from uuid import UUID
@@ -14,6 +12,8 @@ from .models import ProcessingJob, JobEvent, CreditTransaction, CreditWallet
 from .config import get_settings
 from .processors.local import LocalImageUpscaler, LocalVideoUpscaler
 from .processors.base import ImageUpscaleConfig, VideoUpscaleConfig
+from .ledger import refund_job
+from .processors.runner import run_command
 from .storage import get_storage, output_key
 from .utils import get_resolution_suffix
 
@@ -74,26 +74,16 @@ def _consume_credits(db, job: ProcessingJob) -> None:
         ))
 
 
-def _refund_credits(db, job: ProcessingJob, reason: str) -> None:
-    job.credits_consumed = 0.0
-    if job.user_id and job.credits_reserved > 0:
-        wallet = db.query(CreditWallet).filter(CreditWallet.user_id == job.user_id).first()
-        if wallet:
-            balance_before = wallet.total_credits
-            wallet.subscription_credits += job.credits_reserved
-            db.add(CreditTransaction(
-                user_id=job.user_id,
-                job_id=job.id,
-                transaction_type="refund",
-                credit_amount=job.credits_reserved,
-                balance_before=balance_before,
-                balance_after=wallet.total_credits,
-                description=f"Refunded {job.credits_reserved} credits: {reason}",
-            ))
-            logger.info(f"Refunded {job.credits_reserved} credits to user {job.user_id}")
+def _refund_credits(db, job: ProcessingJob, reason: str) -> bool:
+    """Return the job's reserved credits once. Safe to call more than once."""
+    return refund_job(db, job, reason)
 
 
-def _upscale_image(job: ProcessingJob, input_path: Path, out_dir: Path, progress_callback) -> dict:
+class JobCancelled(Exception):
+    pass
+
+
+def _upscale_image(job: ProcessingJob, input_path: Path, out_dir: Path, progress_callback, should_cancel) -> dict:
     upscaler = LocalImageUpscaler(settings.upscale_script_dir)
     if not upscaler.get_capabilities().is_available:
         raise Exception("Image upscaler is not available")
@@ -108,13 +98,15 @@ def _upscale_image(job: ProcessingJob, input_path: Path, out_dir: Path, progress
     )
     logger.info(f"Image upscale: input={input_path}, output={output_path}, scale={scale}")
     result = upscaler.upscale(input_path=input_path, output_path=output_path, config=config,
-                              progress_callback=progress_callback)
+                              progress_callback=progress_callback, should_cancel=should_cancel)
+    if result.get('cancelled'):
+        raise JobCancelled()
     if not result['success']:
         raise Exception(result['error'])
     return {'output': result['output_path'], 'processing_time_seconds': result['processing_time_seconds']}
 
 
-def _upscale_video(job: ProcessingJob, input_path: Path, out_dir: Path, progress_callback) -> dict:
+def _upscale_video(job: ProcessingJob, input_path: Path, out_dir: Path, progress_callback, should_cancel) -> dict:
     upscaler = LocalVideoUpscaler(settings.upscale_script_dir)
     if not upscaler.get_capabilities().is_available:
         raise Exception("Video upscaler is not available")
@@ -129,13 +121,14 @@ def _upscale_video(job: ProcessingJob, input_path: Path, out_dir: Path, progress
         script_path = Path(settings.upscale_script_dir) / "video" / "upscale_video_2k.py"
         cmd = [sys.executable, str(script_path), str(input_path), "-o", str(out),
                "--denoise-strength", str(config.denoise_strength)]
-        start = time.time()
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=14400)
-        if proc.returncode != 0:
-            raise Exception(proc.stderr or proc.stdout or "Unknown error")
+        run = run_command(cmd, on_progress=progress_callback, should_cancel=should_cancel, timeout=14400)
+        if run.cancelled:
+            raise JobCancelled()
+        if run.returncode != 0:
+            raise Exception(run.stderr or run.stdout or "Unknown error")
         if not out.exists():
             raise Exception("2K output file was not created")
-        return {'output': str(out), 'processing_time_seconds': time.time() - start}
+        return {'output': str(out), 'processing_time_seconds': run.duration_seconds}
 
     result = upscaler.upscale(
         input_path=input_path,
@@ -144,7 +137,10 @@ def _upscale_video(job: ProcessingJob, input_path: Path, out_dir: Path, progress
         output_2k=out if scale == 3 else None,
         config=config,
         progress_callback=progress_callback,
+        should_cancel=should_cancel,
     )
+    if result.get('cancelled'):
+        raise JobCancelled()
     if not result['success']:
         raise Exception(result['error'])
     output = result.get('output_2k') or result.get('output_4k') or result.get('output_1080p')
@@ -165,38 +161,76 @@ def run_job(job_id: str, worker_id: str = None) -> dict:
             logger.error(f"Job not found: {job_id}")
             return {'status': 'failed', 'error': 'Job not found'}
 
-        logger.info(f"Starting {job.job_type} job: {job_id}")
-        job.status = "processing"
-        job.started_at = datetime.utcnow()
-        job.worker_id = worker_id
+        # Claim the job: only a pending/queued job starts (a cancelled one is skipped)
+        claimed = db.query(ProcessingJob).filter(
+            ProcessingJob.id == job_id_uuid, ProcessingJob.status.in_(("pending", "queued"))
+        ).update({ProcessingJob.status: "processing", ProcessingJob.started_at: datetime.utcnow(),
+                  ProcessingJob.worker_id: worker_id}, synchronize_session=False)
         db.commit()
+        db.refresh(job)
+        if not claimed:
+            logger.info(f"Job {job_id} is {job.status}; not processing it")
+            return {'status': 'skipped', 'job_status': job.status}
+
+        logger.info(f"Starting {job.job_type} job: {job_id}")
         publish_job_event(job_id_uuid, 'started', progress=0)
 
-        def progress_callback(progress: int):
-            job.progress_percentage = progress
+        def is_cancelled() -> bool:
+            status = db.query(ProcessingJob.status).filter(ProcessingJob.id == job_id_uuid).scalar()
+            db.commit()  # end the read transaction so the next check sees new commits
+            return status == "cancelled"
+
+        def progress_callback(progress: int, eta_seconds=None):
+            db.query(ProcessingJob).filter(
+                ProcessingJob.id == job_id_uuid, ProcessingJob.status == "processing"
+            ).update({
+                ProcessingJob.progress_percentage: int(progress),
+                ProcessingJob.estimated_remaining_seconds: None if eta_seconds is None else int(round(eta_seconds)),
+            }, synchronize_session=False)
             db.commit()
-            publish_job_event(job_id_uuid, 'progress', progress=progress)
+            publish_job_event(job_id_uuid, 'progress', progress=int(progress),
+                              message=None if eta_seconds is None else f"eta={int(round(eta_seconds))}s")
 
         with storage.local_copy(job.input_file_path) as input_path, storage.output_dir(job.id) as out_dir:
             if job.job_type == "video_upscale":
-                result = _upscale_video(job, input_path, out_dir, progress_callback)
+                result = _upscale_video(job, input_path, out_dir, progress_callback, is_cancelled)
             else:
-                result = _upscale_image(job, input_path, out_dir, progress_callback)
+                result = _upscale_image(job, input_path, out_dir, progress_callback, is_cancelled)
 
             local_output = Path(result['output'])
             key = output_key(job.id, local_output.name)
             storage.put_file(local_output, key)
 
-        job.output_file_path = key
-        job.status = "completed"
-        job.completed_at = datetime.utcnow()
-        job.processing_time_seconds = result['processing_time_seconds']
-        job.progress_percentage = 100
+        # Complete only if nobody cancelled the job in the meantime
+        done = db.query(ProcessingJob).filter(
+            ProcessingJob.id == job_id_uuid, ProcessingJob.status == "processing"
+        ).update({
+            ProcessingJob.output_file_path: key,
+            ProcessingJob.status: "completed",
+            ProcessingJob.completed_at: datetime.utcnow(),
+            ProcessingJob.processing_time_seconds: result['processing_time_seconds'],
+            ProcessingJob.progress_percentage: 100,
+            ProcessingJob.estimated_remaining_seconds: 0,
+        }, synchronize_session=False)
+        db.commit()
+        db.refresh(job)
+        if not done:
+            storage.delete(key)
+            raise JobCancelled()
         _consume_credits(db, job)
         db.commit()
         publish_job_event(job_id_uuid, 'completed', progress=100)
         logger.info(f"{job.job_type} completed: {job_id} -> {storage.name}:{key}")
         return {'status': 'success', 'output_key': key}
+
+    except JobCancelled:
+        # The cancel endpoint already set the status and refunded the credits
+        logger.info(f"Job {job_id} was cancelled; processing stopped")
+        db.rollback()
+        refund_job(db, job, "job cancelled")  # no-op when already refunded
+        db.commit()
+        publish_job_event(job_id_uuid, 'cancelled')
+        return {'status': 'cancelled'}
 
     except Exception as e:
         logger.exception(f"Job {job_id} failed: {e}")
@@ -204,9 +238,15 @@ def run_job(job_id: str, worker_id: str = None) -> dict:
             return {'status': 'failed', 'error': str(e)}
         try:
             db.rollback()
+            db.refresh(job)
+            if job.status == "cancelled":
+                refund_job(db, job, "job cancelled")
+                db.commit()
+                return {'status': 'cancelled'}
             job.status = "failed"
             job.error_message = str(e)[:4000]
             job.completed_at = datetime.utcnow()
+            job.estimated_remaining_seconds = None
             _refund_credits(db, job, "job failed")
             db.commit()
             publish_job_event(job_id_uuid, 'failed', message=str(e)[:4000])

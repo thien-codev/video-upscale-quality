@@ -50,3 +50,33 @@ def add_credits(
     )
     db.add(tx)
     return tx
+
+
+def refund_job(db: Session, job, reason: str) -> bool:
+    """Give a job's reserved credits back, exactly once.
+
+    The wallet row is locked first, then we look for an existing 'refund' row
+    for this job, so a cancel and a worker failure racing each other still
+    refund once. Returns True if a refund was written. The caller commits."""
+    job.credits_consumed = 0.0
+    if not job.user_id or not job.credits_reserved or job.credits_reserved <= 0:
+        return False
+    wallet = get_wallet_for_update(db, job.user_id)
+    already = db.query(CreditTransaction.id).filter(
+        CreditTransaction.job_id == job.id, CreditTransaction.transaction_type == "refund"
+    ).first()
+    if already:
+        return False
+    before = wallet.total_credits
+    wallet.subscription_credits += job.credits_reserved
+    db.add(CreditTransaction(
+        user_id=job.user_id,
+        job_id=job.id,
+        transaction_type="refund",
+        credit_amount=job.credits_reserved,
+        balance_before=before,
+        balance_after=wallet.total_credits,
+        description=f"Refunded {job.credits_reserved} credits: {reason}",
+    ))
+    db.flush()
+    return True
