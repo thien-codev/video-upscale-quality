@@ -96,7 +96,8 @@ def test_upload_process_download_with_local_backend(app_client, auth_headers, qu
 
 def test_two_uploads_with_the_same_name_do_not_collide(app_client, auth_headers, queued, db_session):
     a = app_client.post("/api/v1/jobs", headers=auth_headers, files={"file": ("x.png", png_bytes(color=(255, 0, 0)), "image/png")}, data={"scale": "2"})
-    b = app_client.post("/api/v1/jobs", headers=auth_headers, files={"file": ("x.png", png_bytes(color=(0, 0, 255)), "image/png")}, data={"scale": "2"})
+    # anonymous upload (the free plan allows one active job at a time)
+    b = app_client.post("/api/v1/jobs", files={"file": ("x.png", png_bytes(color=(0, 0, 255)), "image/png")}, data={"scale": "2"})
     assert a.status_code == b.status_code == 200
     from src.storage import get_storage
     from src.models import ProcessingJob

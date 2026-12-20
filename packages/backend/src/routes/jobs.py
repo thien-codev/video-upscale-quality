@@ -17,6 +17,7 @@ from ..config import get_settings
 from ..utils import get_supported_scales as get_scales_for_type, get_target_resolution, get_resolution_suffix
 from ..credits import calculate_job_credits, format_credits_breakdown
 from ..storage import get_storage, input_key, job_prefix
+from ..plans import get_user_plan
 from sqlalchemy.orm import Session
 from ..workers import process_image_upscale, process_video_upscale
 
@@ -67,6 +68,225 @@ async def get_supported_scales(file_type: str):
     }
 
 
+# Output resolution label for each (file type, scale)
+RESOLUTION_LABELS = {
+    "image": {2: "hd", 4: "2k", 8: "8k"},
+    "video": {2: "1080p", 3: "2k", 4: "4k"},
+}
+RESOLUTION_RANK = {"hd": 1, "1080p": 2, "2k": 3, "4k": 4, "8k": 5}
+ACTIVE_STATUSES = ("pending", "queued", "processing")
+# Anonymous users may only make the smallest output of each type
+ANONYMOUS_SCALES = {"image": {2}, "video": {2}}
+
+
+def _limit_error(status_code: int, code: str, message: str, **extra) -> HTTPException:
+    return HTTPException(status_code=status_code, detail={"code": code, "message": message, **extra})
+
+
+def _optional_user_id(request: Request) -> Optional[UUID]:
+    """User id from a valid Bearer token, or None (anonymous free tier)."""
+    auth_header = request.headers.get("authorization")
+    if not auth_header:
+        return None
+    try:
+        from ..security import verify_token
+        scheme, credentials_str = auth_header.split(" ", 1)
+        if scheme.lower() == "bearer":
+            return verify_token(credentials_str)["user_id"]
+    except Exception as e:
+        logger.warning(f"Auth failed: {e}")
+    return None
+
+
+def _file_type(filename: Optional[str]) -> tuple[str, str]:
+    if not filename:
+        raise HTTPException(status_code=400, detail="Filename required")
+    ext = Path(filename).suffix.lower().strip('.')
+    if ext in settings.allowed_image_formats:
+        return "image", "image_upscale"
+    if ext in settings.allowed_video_formats:
+        return "video", "video_upscale"
+    raise HTTPException(status_code=400, detail=f"Unsupported file format: {ext}")
+
+
+def _validate_scale(file_type: str, scale: int) -> None:
+    if scale not in RESOLUTION_LABELS[file_type]:
+        detail = "Scale must be 2 (1080p), 3 (2K), or 4 (4K)" if file_type == "video" else "Scale must be 2 (HD), 4 (2K), or 8 (8K)"
+        raise HTTPException(status_code=400, detail=detail)
+
+
+def check_plan_limits(db: Session, user_id: Optional[UUID], file_types: list[str], scale: int) -> None:
+    """Enforce the plan: output resolution, files per request and concurrent jobs.
+
+    Raises 401 (anonymous asking for more than the free tier), 403 (resolution
+    or batch size above the plan) or 429 (too many active jobs)."""
+    if not user_id:
+        for ft in file_types:
+            if scale not in ANONYMOUS_SCALES[ft]:
+                raise _limit_error(401, "login_required",
+                                   f"{RESOLUTION_LABELS[ft][scale].upper()} output requires signing in")
+        if len(file_types) > 1:
+            raise _limit_error(401, "login_required", "Batch upload requires signing in")
+        return
+
+    plan = get_user_plan(db, user_id)
+
+    for ft in set(file_types):
+        wanted = RESOLUTION_LABELS[ft][scale]
+        allowed = plan.max_image_resolution if ft == "image" else plan.max_video_resolution
+        if RESOLUTION_RANK[wanted] > RESOLUTION_RANK.get(allowed, 0):
+            raise _limit_error(
+                403, "plan_resolution_limit",
+                f"{wanted.upper()} {ft} output is not included in the {plan.name} plan (max {allowed.upper()}). Upgrade to use it.",
+                plan=plan.name, requested=wanted, max_allowed=allowed,
+            )
+
+    if len(file_types) > plan.batch_size_limit:
+        raise _limit_error(
+            403, "plan_batch_limit",
+            f"The {plan.name} plan allows {plan.batch_size_limit} file(s) per upload; you sent {len(file_types)}.",
+            plan=plan.name, limit=plan.batch_size_limit,
+        )
+
+    limit = min(plan.concurrent_jobs, settings.max_concurrent_jobs)
+    active = db.query(ProcessingJob).filter(
+        ProcessingJob.user_id == user_id, ProcessingJob.status.in_(ACTIVE_STATUSES)
+    ).count()
+    if active + len(file_types) > limit:
+        raise _limit_error(
+            429, "concurrent_job_limit",
+            f"You have {active} job(s) running; the {plan.name} plan allows {limit} at a time. Wait for one to finish or cancel it.",
+            plan=plan.name, limit=limit, active=active,
+        )
+
+
+def _job_settings(scale: int, denoise: int, sharpening: int, output_format: str) -> dict:
+    # Denoise slider (0-100) -> strength (1.0 keeps detail, 0.0 max denoise)
+    return {
+        "scale": scale,
+        "target_resolution": {2: "1280x720", 3: "2560x1440", 4: "2560x1440"}.get(scale, "2560x1440"),
+        "denoise_strength": 1.0 - (denoise / 100.0),
+        "sharpening": sharpening,
+        "output_format": output_format.lower(),
+    }
+
+
+def _reserve_credits(db: Session, user_id: UUID, job: ProcessingJob, file_size_mb: float, scale: int) -> None:
+    """Debit the wallet for a job and write the 'reserve' ledger row. Raises 402."""
+    wallet = db.query(CreditWallet).filter(CreditWallet.user_id == user_id).with_for_update().first()
+    if not wallet:
+        wallet = CreditWallet(user_id=user_id, subscription_credits=0.0, purchased_credits=0.0)
+        db.add(wallet)
+        db.flush()
+    needed = job.credits_reserved
+    if wallet.total_credits < needed:
+        raise _limit_error(402, "insufficient_credits",
+                           f"Insufficient credits. You have {wallet.total_credits}, but need {needed} for this operation.",
+                           available=wallet.total_credits, required=needed)
+    before = wallet.total_credits
+    from_sub = min(wallet.subscription_credits, needed)
+    wallet.subscription_credits -= from_sub
+    wallet.purchased_credits = max(0.0, wallet.purchased_credits - (needed - from_sub))
+    db.add(CreditTransaction(
+        user_id=user_id,
+        job_id=job.id,
+        transaction_type="reserve",
+        credit_amount=-needed,
+        balance_before=before,
+        balance_after=wallet.total_credits,
+        description=f"{job.job_type}: {file_size_mb:.2f}MB, {scale}x scale",
+    ))
+
+
+def _queue(job: ProcessingJob) -> None:
+    task = process_video_upscale if job.job_type == "video_upscale" else process_image_upscale
+    task.delay(str(job.id))
+    logger.info(f"Queued {job.job_type} job: {job.id}")
+
+
+def create_jobs(
+    db: Session,
+    user_id: Optional[UUID],
+    files: list[UploadFile],
+    scale: int,
+    denoise: int,
+    sharpening: int,
+    face_enhance_enabled: bool,
+    output_format: str,
+) -> list[ProcessingJob]:
+    """Validate, check plan limits and credits, store the uploads and queue one
+    job per file. All-or-nothing: if any file can't be accepted, nothing is kept."""
+    types = [_file_type(f.filename) for f in files]
+    for file_type, _ in types:
+        _validate_scale(file_type, scale)
+    check_plan_limits(db, user_id, [t for t, _ in types], scale)
+
+    storage = get_storage()
+    retention_until = datetime.utcnow() + timedelta(hours=settings.file_retention_hours)
+    config = _job_settings(scale, denoise, sharpening, output_format)
+    jobs: list[ProcessingJob] = []
+    try:
+        for file, (file_type, job_type) in zip(files, types):
+            job_id = uuid4()
+            file.file.seek(0, 2)
+            size_mb = file.file.tell() / (1024 * 1024)
+            file.file.seek(0)
+            key = input_key(job_id, file.filename)
+            storage.save_fileobj(file.file, key)
+
+            credits = calculate_job_credits(
+                file_size_mb=size_mb,
+                scale=scale,
+                file_type=file_type,
+                denoise_enabled=denoise > 0,
+                sharpening_enabled=sharpening > 0,
+                face_enhance_enabled=face_enhance_enabled,
+            )
+            job = ProcessingJob(
+                id=job_id,
+                user_id=user_id,
+                job_type=job_type,
+                status="pending",
+                input_filename=file.filename,
+                input_file_type=file_type,
+                input_file_path=key,
+                config=dict(config),
+                selected_enhancements={"denoise": denoise > 0, "face_enhance": face_enhance_enabled},
+                credits_reserved=credits if user_id else 0.0,
+                retention_until=retention_until,
+            )
+            db.add(job)
+            db.flush()
+            if user_id and job.credits_reserved > 0:
+                _reserve_credits(db, user_id, job, size_mb, scale)
+            jobs.append(job)
+            logger.info(f"Accepted {job_type}: {file.filename} ({size_mb:.2f}MB, {scale}x, {job.credits_reserved} credits)")
+        db.commit()
+    except Exception:
+        db.rollback()
+        for job in jobs:
+            try:
+                storage.delete_prefix(job_prefix(job.id))
+            except Exception:
+                pass
+        raise
+
+    for job in jobs:
+        try:
+            _queue(job)
+        except Exception as e:
+            logger.error(f"Failed to queue job {job.id}: {e}")
+            from ..workers import _refund_credits
+            job.status = "failed"
+            job.error_message = "Failed to queue processing job"
+            _refund_credits(db, job, "could not queue the job")
+            db.commit()
+            raise HTTPException(status_code=503, detail={"code": "queue_unavailable", "message": "Failed to queue job"})
+    for job in jobs:
+        db.refresh(job)
+    return jobs
+
+
 @router.post("", response_model=ProcessingJobResponse)
 async def create_job(
     request: Request,
@@ -79,214 +299,22 @@ async def create_job(
     db: Session = Depends(get_db),
 ):
     """
-    Create upscaling job.
+    Create an upscaling job.
 
-    - **Free tier** (scale=2/HD): No authentication required
-    - **Pro tier** (scale=4/2K, scale=8/4K): Requires login
+    - Anonymous: HD image / 1080p video only
+    - Signed in: limited by the plan (max resolution, concurrent jobs) and credits
+
+    Errors carry a code: login_required (401), insufficient_credits (402),
+    plan_resolution_limit (403), concurrent_job_limit (429).
     """
-    # Try to get current user (optional)
-    user_id: Optional[UUID] = None
-    auth_header = request.headers.get("authorization")
-
-    logger.info(f"Job creation: scale={scale}, denoise={denoise}, sharpening={sharpening}, auth_header={'YES' if auth_header else 'NO'}")
-
-    if auth_header:
-        try:
-            from ..security import verify_token
-            scheme, credentials_str = auth_header.split(" ", 1)
-            if scheme.lower() == "bearer":
-                token_data = verify_token(credentials_str)
-                user_id = token_data["user_id"]
-                logger.info(f"Auth verified: user_id={user_id}")
-        except Exception as e:
-            logger.warning(f"Auth failed: {e}")
-            pass  # Continue without auth
-
-    # Check Pro tier requirement
-    if scale in [4, 8] and not user_id:
-        logger.warning(f"Pro tier requested without auth (scale={scale})")
-        raise HTTPException(
-            status_code=401,
-            detail="Pro features (2K/4K) require authentication"
-        )
-
-    logger.info(f"Request accepted: scale={scale}, user_id={user_id}")
-
-    # Validate file
-    if file.filename is None:
-        raise HTTPException(status_code=400, detail="Filename required")
-
-    file_ext = Path(file.filename).suffix.lower().strip('.')
-
-    # Determine file type
-    if file_ext in settings.allowed_image_formats:
-        file_type = "image"
-        job_type = "image_upscale"
-    elif file_ext in settings.allowed_video_formats:
-        file_type = "video"
-        job_type = "video_upscale"
-    else:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported file format: {file_ext}"
-        )
-
-    # Validate scale based on file type
-    if file_type == "video":
-        allowed_scales = [2, 3, 4]
-    else:
-        allowed_scales = [2, 4, 8]
-
-    if scale not in allowed_scales:
-        detail = "Scale must be 2 (1080p), 3 (2K), or 4 (4K)" if file_type == "video" else "Scale must be 2 (HD), 4 (2K), or 8 (8K)"
-        raise HTTPException(status_code=400, detail=detail)
-
-    storage = get_storage()
-    job_id = uuid4()
+    user_id = _optional_user_id(request)
+    logger.info(f"Job creation: scale={scale}, denoise={denoise}, sharpening={sharpening}, user_id={user_id}")
     try:
-        # Save the upload under a per-job key (local disk or S3-compatible storage)
-        file.file.seek(0, 2)
-        file_size_bytes = file.file.tell()
-        file.file.seek(0)
-        input_file_path = input_key(job_id, file.filename)
-        storage.save_fileobj(file.file, input_file_path)
-
-        # Calculate retention time
-        retention_until = datetime.utcnow() + timedelta(hours=settings.file_retention_hours)
-
-        # Map resolution to scale factor
-        # Images: 2 (HD), 4 (2K), 8 (8K = 4x + 2x)
-        # Videos: 2 (1080p), 3 (2K), 4 (4K)
-        resolution_map = {
-            2: 2,  # HD/1080p: 2x
-            3: 3,  # 2K: AI 2x + Lanczos (video only)
-            4: 4,  # 2K/4K: 4x
-            8: 8,  # 8K: 4x + 2x (image only)
-        }
-
-        # Create job record
-        # Convert denoise slider (0-100) to strength (0.0-1.0)
-        # Scale: 0=max denoise, 100=no denoise, so invert: 100-x/100
-        denoise_strength = 1.0 - (denoise / 100.0)
-        logger.info(f"Denoise slider: {denoise} → strength: {denoise_strength:.2f}")
-        logger.info(f"Sharpening slider: {sharpening}")
-
-        # Calculate credits required
-        file_size_mb = file_size_bytes / (1024 * 1024)
-        denoise_enabled = denoise > 0
-        sharpening_enabled = sharpening > 0
-
-        credits_required = calculate_job_credits(
-            file_size_mb=file_size_mb,
-            scale=scale,
-            file_type=file_type,
-            denoise_enabled=denoise_enabled,
-            sharpening_enabled=sharpening_enabled,
-            face_enhance_enabled=face_enhance_enabled,
-        )
-
-        logger.info(f"Credits required: {credits_required} (file: {file_size_mb:.2f}MB, scale: {scale}x, denoise: {denoise_enabled}, sharpening: {sharpening_enabled}, face_enhance: {face_enhance_enabled})")
-
-        # Check credits if user is authenticated
-        if user_id:
-            wallet = db.query(CreditWallet).filter(CreditWallet.user_id == user_id).first()
-            if not wallet:
-                # Create wallet for new user
-                wallet = CreditWallet(user_id=user_id, subscription_credits=0.0, purchased_credits=0.0)
-                db.add(wallet)
-                db.commit()
-                db.refresh(wallet)
-
-            available_credits = wallet.total_credits
-            if available_credits < credits_required:
-                logger.warning(f"Insufficient credits: user has {available_credits}, needs {credits_required}")
-                raise HTTPException(
-                    status_code=402,
-                    detail=f"Insufficient credits. You have {available_credits}, but need {credits_required} for this operation.",
-                )
-
-            logger.info(f"User has sufficient credits: {available_credits} >= {credits_required}")
-
-        job = ProcessingJob(
-            id=job_id,
-            user_id=user_id,
-            job_type=job_type,
-            status="pending",
-            input_filename=file.filename,
-            input_file_type=file_type,
-            input_file_path=input_file_path,
-            config={
-                "scale": resolution_map.get(scale, 4),
-                "target_resolution": {2: "1280x720", 3: "2560x1440", 4: "2560x1440"}.get(scale, "2560x1440"),
-                "denoise_strength": denoise_strength,
-                "sharpening": sharpening,
-                "output_format": output_format.lower(),
-            },
-            selected_enhancements={
-                "denoise": denoise_enabled,
-                "face_enhance": face_enhance_enabled,
-            },
-            credits_reserved=credits_required,
-            retention_until=retention_until,
-        )
-
-        db.add(job)
-        db.commit()
-        db.refresh(job)
-
-        # Reserve credits if user is authenticated
-        if user_id and credits_required > 0:
-            # Get balance before deduction
-            balance_before = wallet.total_credits
-
-            # Update wallet - deduct from subscription credits first, then purchased
-            if wallet.subscription_credits >= credits_required:
-                wallet.subscription_credits -= credits_required
-            else:
-                remaining = credits_required - wallet.subscription_credits
-                wallet.subscription_credits = 0.0
-                wallet.purchased_credits = max(0, wallet.purchased_credits - remaining)
-
-            # Calculate balance after deduction
-            balance_after = wallet.total_credits
-
-            # Create credit transaction record with balances
-            transaction = CreditTransaction(
-                user_id=user_id,
-                job_id=job.id,
-                transaction_type="reserve",
-                credit_amount=-credits_required,  # Negative for deductions
-                balance_before=balance_before,
-                balance_after=balance_after,
-                description=f"{job_type}: {file_size_mb:.2f}MB, {scale}x scale",
-            )
-            db.add(transaction)
-            db.commit()
-            logger.info(f"Reserved {credits_required} credits for job {job.id}. Balance: {balance_before} → {balance_after}")
-
-        # Queue to Celery worker
-        try:
-            if job_type == "image_upscale":
-                process_image_upscale.delay(str(job.id))
-            elif job_type == "video_upscale":
-                process_video_upscale.delay(str(job.id))
-
-            logger.info(f"Queued {job_type} job: {job.id}")
-        except Exception as e:
-            logger.error(f"Failed to queue job: {e}")
-            job.status = "failed"
-            job.error_message = "Failed to queue processing job"
-            db.commit()
-            raise HTTPException(status_code=500, detail="Failed to queue job")
-
-        return job
-
+        return create_jobs(db, user_id, [file], scale, denoise, sharpening, face_enhance_enabled, output_format)[0]
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error creating job: {str(e)}", exc_info=True)
-        try:
-            storage.delete_prefix(job_prefix(job_id))
-        except Exception:
-            pass
+        logger.error(f"Error creating job: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to create job")
 
 

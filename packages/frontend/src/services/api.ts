@@ -185,8 +185,12 @@ export const jobsAPI = {
       body: formData,
     });
 
+    // Anonymous users asking for more than the free tier get 401 login_required;
+    // that's not an expired session.
+    if (response.status === 401 && !token) throw new Error(await errorMessage(response, 'Please sign in'));
     await handleResponse(response);
-    if (!response.ok) throw new Error('Failed to create job');
+    // 402 insufficient credits, 403 plan limit, 429 too many running jobs: show the server's message
+    if (!response.ok) throw new Error(await errorMessage(response, 'Failed to create job'));
     return response.json();
   },
 

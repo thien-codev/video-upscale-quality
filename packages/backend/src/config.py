@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     # Processing
     # Repo-level scripts/ folder (packages/backend/src/config.py -> repo root)
     upscale_script_dir: str = str(Path(__file__).resolve().parents[3] / "scripts")
-    max_concurrent_jobs: int = 5
+    max_concurrent_jobs: int = 10  # per-user ceiling on top of the plan's concurrent_jobs
     job_timeout_seconds: int = 3600  # 1 hour
 
     # Celery
