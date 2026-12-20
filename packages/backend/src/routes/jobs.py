@@ -241,6 +241,7 @@ def create_jobs(
     retention_until = datetime.utcnow() + timedelta(hours=settings.file_retention_hours)
     config = _job_settings(scale, denoise, sharpening, output_format)
     jobs: list[ProcessingJob] = []
+    stored_ids: list[UUID] = []  # every upload written to storage, for cleanup on failure
     try:
         for file, (file_type, job_type) in zip(files, types):
             job_id = uuid4()
@@ -248,6 +249,7 @@ def create_jobs(
             size_mb = file.file.tell() / (1024 * 1024)
             file.file.seek(0)
             key = input_key(job_id, file.filename)
+            stored_ids.append(job_id)
             storage.save_fileobj(file.file, key)
 
             credits = calculate_job_credits(
@@ -280,9 +282,9 @@ def create_jobs(
         db.commit()
     except Exception:
         db.rollback()
-        for job in jobs:
+        for stored_id in stored_ids:
             try:
-                storage.delete_prefix(job_prefix(job.id))
+                storage.delete_prefix(job_prefix(stored_id))
             except Exception:
                 pass
         raise

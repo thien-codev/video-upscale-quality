@@ -13,6 +13,13 @@ def files(n, ext="png", mime="image/png"):
     return [("files", (f"photo{i}.{ext}", png_bytes(color=(i * 40 % 255, 10, 10)), mime)) for i in range(n)]
 
 
+def _stored_files():
+    from pathlib import Path
+    from src.config import get_settings
+    root = Path(get_settings().temp_dir) / "jobs"
+    return sorted(str(p) for p in root.rglob("*") if p.is_file()) if root.exists() else []
+
+
 def make_pro(db, username="alice"):
     user = db.query(User).filter_by(username=username).one()
     db.add(Subscription(user_id=user.id, plan_id="pro", status="active", billing_cycle="monthly",
@@ -64,12 +71,15 @@ def test_batch_is_all_or_nothing_when_credits_run_out(app_client, auth_headers, 
     wallet.purchased_credits = 0.0
     wallet.subscription_credits = 30.0  # enough for one 2x image (~14 credits), not three
     db_session.commit()
+    files_before = _stored_files()
     r = app_client.post(BATCH, headers=auth_headers, files=files(3), data={"scale": "2"})
     assert r.status_code == 402
     db_session.expire_all()
     assert db_session.query(ProcessingJob).count() == 0
     assert db_session.query(CreditWallet).filter_by(user_id=user.id).one().total_credits == 30.0
     assert queued == []
+    # no uploads are left behind in storage, including the file that hit the limit
+    assert _stored_files() == files_before
 
 
 def test_batch_rejects_unsupported_file(app_client, auth_headers, queued, db_session):
