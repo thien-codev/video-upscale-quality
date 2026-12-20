@@ -23,7 +23,9 @@ class User(Base):
     password_hash = Column(String(255), nullable=True)
     # Google OpenID Connect subject ID ("sub" claim); NULL for password-only accounts
     google_sub = Column(String(255), unique=True, nullable=True, index=True)
-    auth_provider = Column(String(50), default="password", nullable=False)  # 'password' or 'google'
+    # Sign in with Apple "sub" claim; NULL for accounts that never used Apple (issue #15)
+    apple_sub = Column(String(255), unique=True, nullable=True, index=True)
+    auth_provider = Column(String(50), default="password", nullable=False)  # 'password', 'google' or 'apple'
     profile_picture_url = Column(String(1024), nullable=True)  # Profile picture from Google or other providers
     is_active = Column(Boolean, default=True)
     is_admin = Column(Boolean, default=False, nullable=False, server_default=sql_false())
