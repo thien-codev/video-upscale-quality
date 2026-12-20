@@ -56,6 +56,20 @@ class AuthToken(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class Device(Base):
+    """A phone that can receive push notifications (issue #20). One row per push token."""
+
+    __tablename__ = "devices"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    platform = Column(String(16), nullable=False)  # 'ios' (APNs token) | 'android' (FCM token)
+    token = Column(String(512), nullable=False, unique=True)
+    app_version = Column(String(32), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class UploadSession(Base):
     """A resumable upload (issue #19): the client sends the file in chunks at known offsets and
     can continue after a dropped connection from `offset`. Partial data lives on the API host's
@@ -105,6 +119,8 @@ class ProcessingJob(Base):
     # Guest jobs: SHA-256 of the random access token returned at creation (issue #18).
     # The token itself is never stored.
     access_token_hash = Column(String(64), nullable=True, index=True)
+    # Set (once, atomically) when the finished/failed push went out, so a state is announced once (issue #20)
+    push_sent_at = Column(DateTime, nullable=True)
     # Client-chosen Idempotency-Key (per user and file index), so a retried upload returns the job it made (issue #28)
     idempotency_key = Column(String(255), nullable=True)
 

@@ -17,7 +17,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..mailer import send_mail
 from ..errors import ApiError
-from ..models import AuthToken, CreditTransaction, Payment, ProcessingJob, User
+from ..models import AuthToken, CreditTransaction, Device, Payment, ProcessingJob, User
 from ..schemas import DeleteAccountRequest, ChangePasswordRequest, ForgotPasswordRequest, ResetPasswordRequest, VerifyEmailRequest
 from ..security import get_current_user, hash_password, verify_password
 from ..models import RefreshToken
@@ -206,6 +206,7 @@ def delete_account(
         db.delete(job)
     db.query(RefreshToken).filter(RefreshToken.user_id == user_id).delete(synchronize_session=False)
     db.query(AuthToken).filter(AuthToken.user_id == user_id).delete(synchronize_session=False)
+    db.query(Device).filter(Device.user_id == user_id).delete(synchronize_session=False)
     db.flush()
     db.expire(user)
     db.delete(user)
