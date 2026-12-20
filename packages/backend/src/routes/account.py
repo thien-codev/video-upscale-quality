@@ -5,6 +5,7 @@ import hashlib
 import logging
 import secrets
 from datetime import datetime, timedelta
+from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -14,8 +15,9 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import get_db
 from ..mailer import send_mail
-from ..models import AuthToken, User
-from ..schemas import ChangePasswordRequest, ForgotPasswordRequest, ResetPasswordRequest, VerifyEmailRequest
+from ..errors import ApiError
+from ..models import AuthToken, CreditTransaction, Payment, ProcessingJob, User
+from ..schemas import DeleteAccountRequest, ChangePasswordRequest, ForgotPasswordRequest, ResetPasswordRequest, VerifyEmailRequest
 from ..security import get_current_user, hash_password, verify_password
 from ..models import RefreshToken
 
@@ -156,3 +158,55 @@ def resend_verification(user_id: UUID = Depends(get_current_user), db: Session =
         return {"message": "Your email address is already confirmed."}
     send_verification_email(db, user)
     return {"message": "A new confirmation link is on its way."}
+
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(
+    body: Optional[DeleteAccountRequest] = None,
+    user_id: UUID = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Delete the account and its data (required by the App Store and Google Play).
+
+    Deleted: the user, sign-in tokens, wallet, subscription, jobs, job events and every
+    stored upload and result file. Kept, anonymized: credit ledger rows and payment
+    records (user_id cleared, free-text description replaced), because they are financial
+    records. Password accounts must send their password."""
+    from .jobs import _revoke_task, delete_job_files  # jobs imports are heavy; keep them lazy
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.password_hash:
+        if not body or not body.password or not verify_password(body.password, user.password_hash):
+            raise ApiError(400, "wrong_password", "Enter your password to delete the account")
+
+    # Stop running work and remove every stored file first: if this fails nothing was deleted
+    jobs = db.query(ProcessingJob).filter(ProcessingJob.user_id == user_id).all()
+    for job in jobs:
+        if job.status in ("pending", "queued", "processing"):
+            job.status = "cancelled"
+            _revoke_task(job.id)
+    db.flush()
+    for job in jobs:
+        try:
+            delete_job_files(job)
+        except Exception:
+            logger.exception("could not delete files of job %s during account deletion", job.id)
+            raise ApiError(500, "deletion_failed", "Could not remove your files. Nothing was deleted; try again.")
+
+    # Ledger and payments: keep, anonymized
+    db.query(CreditTransaction).filter(CreditTransaction.user_id == user_id).update(
+        {CreditTransaction.user_id: None, CreditTransaction.job_id: None,
+         CreditTransaction.description: "Account deleted"}, synchronize_session=False)
+    db.query(Payment).filter(Payment.user_id == user_id).update({Payment.user_id: None}, synchronize_session=False)
+
+    for job in jobs:
+        db.delete(job)
+    db.query(RefreshToken).filter(RefreshToken.user_id == user_id).delete(synchronize_session=False)
+    db.query(AuthToken).filter(AuthToken.user_id == user_id).delete(synchronize_session=False)
+    db.flush()
+    db.expire(user)
+    db.delete(user)
+    db.commit()
+    logger.info("account deleted", extra={"user_id": str(user_id)})

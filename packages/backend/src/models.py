@@ -218,7 +218,8 @@ class CreditTransaction(Base):
     __tablename__ = "credit_transactions"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    # NULL after the account is deleted: the ledger row is kept, anonymized (issue #26)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)
     job_id = Column(UUID(as_uuid=True), ForeignKey("processing_jobs.id"), nullable=True)
 
     transaction_type = Column(String(50), nullable=False)  # 'grant', 'reserve', 'consume', 'refund', 'subscription_grant', 'purchase', 'admin_adjustment'
@@ -275,7 +276,7 @@ class Payment(Base):
     __tablename__ = "payments"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)  # NULL after account deletion
 
     amount = Column(Float, nullable=False)
     currency = Column(String(3), default="USD", nullable=False)
