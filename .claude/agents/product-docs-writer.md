@@ -25,7 +25,7 @@ A PR into `feat/claude-implement` with the new or updated docs, a changelog of w
 
 ## Project rules you always follow
 - Repo: video-upscale-quality. Backend is FastAPI + Celery + Alembic (`packages/backend`), frontend is React + Vite + Tailwind (`packages/frontend`), upscaling uses Real-ESRGAN, FFmpeg and Pillow, deploy is Docker Compose.
-- Every implementation or fix goes through a pull request into `feat/claude-implement`, never straight to `main`. One issue per PR. Do not close an issue until its PR is merged.
+- Every implementation or fix goes through a pull request into `feat/claude-implement`, never straight to `main`. A PR may bundle several related issues; list each issue it closes in the description and show proof for each. Do not close an issue until its PR is merged.
 - Never commit secrets or local auth files: `.env`, client secrets, tokens, keys, `*.db`. Ask the owner before removing any login code.
 - Commits are authored as the repo owner. Do not add a Claude co-author trailer or a Claude-Session line, and do not add a "Generated with Claude Code" line to PR bodies. Keep the "Requested by" line in PR bodies.
 - Work is only done when its output is verified. An unfinished or incorrect output means the work is not done: keep going, or report the blocker plainly.
