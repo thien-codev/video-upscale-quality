@@ -3,9 +3,22 @@ response and a typed client can be generated (issue #25)."""
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+# Every value the code can write. "queued" is accepted by the worker and counted as active, but the
+# API never sets it today (jobs go pending -> processing), so clients should treat it like "pending".
+JobStatus = Literal["pending", "queued", "processing", "completed", "failed", "cancelled"]
+JOB_STATUSES: tuple = JobStatus.__args__
+ACTIVE_JOB_STATUSES = ("pending", "queued", "processing")
+TERMINAL_JOB_STATUSES = ("completed", "failed", "cancelled")
+
+FileType = Literal["image", "video"]
+
+# Values written to credit_transactions.transaction_type
+TransactionType = Literal["grant", "reserve", "consume", "refund", "purchase", "purchase_refund",
+                          "subscription_grant", "admin_adjustment"]
 
 
 class MessageResponse(BaseModel):
@@ -23,14 +36,16 @@ class HealthResponse(BaseModel):
 
 
 class SupportedScaleOption(BaseModel):
-    scale: int
-    label: str
-    resolution: str
+    scale: int = Field(description="Upscale factor, e.g. 4 for 4x", examples=[4])
+    label: str = Field(description="Name of the output quality", examples=["4K"])
+    resolution: str = Field(description="Output size for a 960x540 (video) / 640x360 (image) source, WxH",
+                            examples=["3840x2160"])
 
 
 class SupportedScalesResponse(BaseModel):
-    supported_scales: list[int]
-    options: list[SupportedScaleOption]
+    supported_scales: list[int] = Field(description="Scale factors the server accepts for this file type",
+                                        examples=[[2, 3, 4]])
+    options: list[SupportedScaleOption] = Field(description="One entry per supported scale, same order")
 
 
 class DeleteJobsResponse(BaseModel):
@@ -39,19 +54,19 @@ class DeleteJobsResponse(BaseModel):
 
 
 class CreditBreakdownItem(BaseModel):
-    item: str
-    credits: Any  # a number, or the text of the video multiplier row
+    item: str = Field(examples=["Base cost"])
+    credits: float = Field(description="Credits for this line. The lines add up to credits_required.", examples=[10.0])
 
 
 class CreditEstimateResponse(BaseModel):
-    credits_required: float
+    credits_required: float = Field(examples=[23.5])
     breakdown: list[CreditBreakdownItem]
 
 
 class WalletResponse(BaseModel):
-    subscription_credits: float
-    purchased_credits: float
-    total_credits: float
+    subscription_credits: float = Field(description="Credits from the plan; used first", examples=[20.0])
+    purchased_credits: float = Field(description="Credits bought or granted; never expire", examples=[10.0])
+    total_credits: float = Field(description="subscription_credits + purchased_credits", examples=[30.0])
 
 
 # ---- billing ----
