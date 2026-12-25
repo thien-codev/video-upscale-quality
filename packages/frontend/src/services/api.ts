@@ -11,6 +11,7 @@ export interface LoginResponse {
   access_token: string;
   token_type: string;
   expires_in: number;
+  refresh_token?: string | null;
 }
 
 export interface Job {
@@ -53,6 +54,52 @@ export interface CreateJobResponse {
   completed_at?: string | null;
 }
 
+// Access tokens are short-lived (15 min). The refresh token is kept next to them and traded for a
+// new pair when the API answers 401, so a long upscale or a long visit does not sign the user out.
+const REFRESH_TOKEN_KEY = 'refresh_token';
+
+export const storeSession = (session: { access_token: string; refresh_token?: string | null }) => {
+  localStorage.setItem('token', session.access_token);
+  if (session.refresh_token) localStorage.setItem(REFRESH_TOKEN_KEY, session.refresh_token);
+};
+
+let refreshInFlight: Promise<boolean> | null = null;
+
+const refreshSession = (): Promise<boolean> => {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+      if (!refreshToken) return false;
+      try {
+        const response = await fetch(`${API_URL}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+        if (!response.ok) return false;
+        storeSession(await response.json());
+        return true;
+      } catch {
+        return false;
+      }
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+};
+
+// fetch that renews an expired access token once and retries the request
+const authedFetch = async (input: string, init: RequestInit = {}): Promise<Response> => {
+  const response = await fetch(input, init);
+  if (response.status !== 401 || !localStorage.getItem(REFRESH_TOKEN_KEY)) return response;
+  const headers = new Headers(init.headers);
+  if (!headers.get('Authorization')) return response;
+  if (!(await refreshSession())) return response;
+  headers.set('Authorization', `Bearer ${localStorage.getItem('token')}`);
+  return fetch(input, { ...init, headers });
+};
+
 let onTokenExpired: (() => void) | null = null;
 
 export const setTokenExpiredHandler = (handler: () => void) => {
@@ -61,6 +108,7 @@ export const setTokenExpiredHandler = (handler: () => void) => {
 
 const handleTokenExpired = () => {
   localStorage.removeItem('token');
+  localStorage.removeItem(REFRESH_TOKEN_KEY);
   toast.error('Your session has expired. Please sign in again.', {
     duration: 5000,
     position: 'top-center',
@@ -148,28 +196,32 @@ const errorMessage = async (response: Response, fallback: string): Promise<strin
 export const authAPI = {
   // `identifier` is a username or an email address
   login: async (identifier: string, password: string): Promise<LoginResponse> => {
-    const response = await fetch(`${API_URL}/auth/login`, {
+    const response = await authedFetch(`${API_URL}/auth/login`, {
       method: 'POST',
       headers: getHeaders(false),
       body: JSON.stringify({ username: identifier, password }),
     });
     if (!response.ok) throw new Error(await errorMessage(response, 'Login failed'));
-    return response.json();
+    const session: LoginResponse = await response.json();
+    storeSession(session);
+    return session;
   },
 
   register: async (username: string, email: string, password: string): Promise<LoginResponse> => {
-    const response = await fetch(`${API_URL}/auth/register`, {
+    const response = await authedFetch(`${API_URL}/auth/register`, {
       method: 'POST',
       headers: getHeaders(false),
       body: JSON.stringify({ username, email, password }),
     });
     if (!response.ok) throw new Error(await errorMessage(response, 'Registration failed'));
-    return response.json();
+    const session: LoginResponse = await response.json();
+    storeSession(session);
+    return session;
   },
 
   config: async (): Promise<{ password: boolean; google: boolean }> => {
     try {
-      const response = await fetch(`${API_URL}/auth/config`);
+      const response = await authedFetch(`${API_URL}/auth/config`);
       if (!response.ok) return { password: true, google: false };
       return response.json();
     } catch {
@@ -178,7 +230,7 @@ export const authAPI = {
   },
 
   forgotPassword: async (email: string): Promise<string> => {
-    const response = await fetch(`${API_URL}/auth/password/forgot`, {
+    const response = await authedFetch(`${API_URL}/auth/password/forgot`, {
       method: 'POST',
       headers: getHeaders(false),
       body: JSON.stringify({ email }),
@@ -188,7 +240,7 @@ export const authAPI = {
   },
 
   resetPassword: async (token: string, newPassword: string): Promise<string> => {
-    const response = await fetch(`${API_URL}/auth/password/reset`, {
+    const response = await authedFetch(`${API_URL}/auth/password/reset`, {
       method: 'POST',
       headers: getHeaders(false),
       body: JSON.stringify({ token, new_password: newPassword }),
@@ -198,7 +250,7 @@ export const authAPI = {
   },
 
   changePassword: async (currentPassword: string, newPassword: string): Promise<void> => {
-    const response = await fetch(`${API_URL}/auth/password/change`, {
+    const response = await authedFetch(`${API_URL}/auth/password/change`, {
       method: 'POST',
       headers: getHeaders(),
       body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
@@ -208,7 +260,7 @@ export const authAPI = {
   },
 
   verifyEmail: async (token: string): Promise<string> => {
-    const response = await fetch(`${API_URL}/auth/email/verify`, {
+    const response = await authedFetch(`${API_URL}/auth/email/verify`, {
       method: 'POST',
       headers: getHeaders(false),
       body: JSON.stringify({ token }),
@@ -218,14 +270,14 @@ export const authAPI = {
   },
 
   resendVerification: async (): Promise<string> => {
-    const response = await fetch(`${API_URL}/auth/email/verify/resend`, { method: 'POST', headers: getHeaders() });
+    const response = await authedFetch(`${API_URL}/auth/email/verify/resend`, { method: 'POST', headers: getHeaders() });
     await handleResponse(response);
     if (!response.ok) throw new Error(await errorMessage(response, 'Could not send the email'));
     return (await response.json()).message;
   },
 
   getCurrentUser: async (): Promise<{ id: string; email: string; username: string; is_admin?: boolean; email_verified?: boolean; auth_provider?: string; profile_picture_url?: string | null }> => {
-    const response = await fetch(`${API_URL}/auth/me`, {
+    const response = await authedFetch(`${API_URL}/auth/me`, {
       headers: getHeaders(),
     });
     await handleResponse(response);
@@ -233,12 +285,21 @@ export const authAPI = {
     return response.json();
   },
 
+  // Revokes this device's refresh token on the server, then forgets both tokens locally.
   logout: async () => {
-    await fetch(`${API_URL}/auth/logout`, {
-      method: 'POST',
-      headers: getHeaders(),
-    });
+    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
     localStorage.removeItem('token');
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+    if (!refreshToken) return;
+    try {
+      await fetch(`${API_URL}/auth/logout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+    } catch {
+      // offline: the refresh token expires on its own
+    }
   },
 };
 
@@ -262,7 +323,7 @@ export const jobsAPI = {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    const response = await fetch(`${API_URL}/jobs`, {
+    const response = await authedFetch(`${API_URL}/jobs`, {
       method: 'POST',
       headers,
       body: formData,
@@ -290,7 +351,7 @@ export const jobsAPI = {
     formData.append('output_format', format.toLowerCase());
 
     const token = getToken();
-    const response = await fetch(`${API_URL}/jobs/batch`, {
+    const response = await authedFetch(`${API_URL}/jobs/batch`, {
       method: 'POST',
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       body: formData,
@@ -304,7 +365,7 @@ export const jobsAPI = {
   },
 
   getJob: async (jobId: string): Promise<Job> => {
-    const response = await fetch(`${API_URL}/jobs/${jobId}`, {
+    const response = await authedFetch(`${API_URL}/jobs/${jobId}`, {
       headers: jobHeaders(jobId),
     });
     await handleResponse(response);
@@ -316,7 +377,7 @@ export const jobsAPI = {
   listJobs: async (cursor?: string | null, limit = 50): Promise<{ items: Job[]; next_cursor: string | null }> => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (cursor) params.set('cursor', cursor);
-    const response = await fetch(`${API_URL}/jobs?${params}`, {
+    const response = await authedFetch(`${API_URL}/jobs?${params}`, {
       headers: getHeaders(),
     });
     await handleResponse(response);
@@ -325,7 +386,7 @@ export const jobsAPI = {
   },
 
   cancelJob: async (jobId: string) => {
-    const response = await fetch(`${API_URL}/jobs/${jobId}/cancel`, {
+    const response = await authedFetch(`${API_URL}/jobs/${jobId}/cancel`, {
       method: 'POST',
       headers: jobHeaders(jobId),
     });
@@ -334,7 +395,7 @@ export const jobsAPI = {
   },
 
   deleteJob: async (jobId: string) => {
-    const response = await fetch(`${API_URL}/jobs/${jobId}`, {
+    const response = await authedFetch(`${API_URL}/jobs/${jobId}`, {
       method: 'DELETE',
       headers: getHeaders(),
     });
@@ -342,7 +403,7 @@ export const jobsAPI = {
   },
 
   downloadJob: async (jobId: string) => {
-    const response = await fetch(`${API_URL}/jobs/${jobId}/download`, {
+    const response = await authedFetch(`${API_URL}/jobs/${jobId}/download`, {
       headers: jobHeaders(jobId),
     });
     await handleResponse(response);
@@ -373,7 +434,7 @@ export const jobsAPI = {
 
   // Credit methods
   getCreditsWallet: async () => {
-    const response = await fetch(`${API_URL}/jobs/credits/wallet`, {
+    const response = await authedFetch(`${API_URL}/jobs/credits/wallet`, {
       headers: getHeaders(),
     });
     await handleResponse(response);
@@ -390,7 +451,7 @@ export const jobsAPI = {
     formData.append('sharpening', sharpening.toString());
     if (FACE_ENHANCE_AVAILABLE && faceEnhance) formData.append('face_enhance', 'true');
 
-    const response = await fetch(`${API_URL}/jobs/credits/estimate`, {
+    const response = await authedFetch(`${API_URL}/jobs/credits/estimate`, {
       method: 'POST',
       body: formData,
     });
@@ -401,7 +462,7 @@ export const jobsAPI = {
   getTransactions: async (limit = 50, cursor?: string | null) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (cursor) params.set('cursor', cursor);
-    const response = await fetch(`${API_URL}/jobs/credits/transactions?${params}`, {
+    const response = await authedFetch(`${API_URL}/jobs/credits/transactions?${params}`, {
       headers: getHeaders(),
     });
     await handleResponse(response);
@@ -410,7 +471,7 @@ export const jobsAPI = {
   },
 
   getCurrentUser: async (): Promise<{ id: string; email: string; username: string; is_admin?: boolean; email_verified?: boolean; auth_provider?: string; profile_picture_url?: string | null }> => {
-    const response = await fetch(`${API_URL}/auth/me`, {
+    const response = await authedFetch(`${API_URL}/auth/me`, {
       headers: getHeaders(),
     });
     await handleResponse(response);
@@ -440,13 +501,13 @@ export interface CreditPack {
 
 export const billingAPI = {
   plans: async (): Promise<{ plans: Plan[]; credit_packs: CreditPack[]; checkout_enabled: boolean }> => {
-    const response = await fetch(`${API_URL}/billing/plans`);
+    const response = await authedFetch(`${API_URL}/billing/plans`);
     if (!response.ok) throw new Error(await errorMessage(response, 'Could not load plans'));
     return response.json();
   },
 
   subscription: async (): Promise<{ plan: string; status: string; billing_cycle: string | null; current_period_end: string | null }> => {
-    const response = await fetch(`${API_URL}/billing/subscription`, { headers: getHeaders() });
+    const response = await authedFetch(`${API_URL}/billing/subscription`, { headers: getHeaders() });
     await handleResponse(response);
     if (!response.ok) throw new Error(await errorMessage(response, 'Could not load subscription'));
     return response.json();
@@ -454,7 +515,7 @@ export const billingAPI = {
 
   // Returns the Stripe Checkout URL; the caller redirects the browser there
   checkout: async (body: { kind: 'subscription'; plan: string; billing_cycle: 'monthly' | 'annual' } | { kind: 'credits'; pack: string }): Promise<string> => {
-    const response = await fetch(`${API_URL}/billing/checkout`, {
+    const response = await authedFetch(`${API_URL}/billing/checkout`, {
       method: 'POST',
       headers: getHeaders(),
       body: JSON.stringify(body),
@@ -495,7 +556,7 @@ export interface AdminJob {
 }
 
 const adminGet = async <T,>(path: string): Promise<T> => {
-  const response = await fetch(`${API_URL}/admin${path}`, { headers: getHeaders() });
+  const response = await authedFetch(`${API_URL}/admin${path}`, { headers: getHeaders() });
   await handleResponse(response);
   if (!response.ok) throw new Error(await errorMessage(response, 'Admin request failed'));
   return response.json();
@@ -506,7 +567,7 @@ export const adminAPI = {
   users: (q = '', cursor = '') => adminGet<{ total: number; items: AdminUser[]; next_cursor: string | null }>(`/users?limit=50${q ? `&q=${encodeURIComponent(q)}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
   jobs: (status = '', cursor = '') => adminGet<{ total: number; items: AdminJob[]; next_cursor: string | null }>(`/jobs?limit=50${status ? `&status=${encodeURIComponent(status)}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
   adjustCredits: async (userId: string, amount: number, reason: string) => {
-    const response = await fetch(`${API_URL}/admin/users/${userId}/credits`, {
+    const response = await authedFetch(`${API_URL}/admin/users/${userId}/credits`, {
       method: 'POST',
       headers: getHeaders(),
       body: JSON.stringify({ amount, reason }),
@@ -520,7 +581,7 @@ export const adminAPI = {
 // Health check
 export const healthAPI = {
   check: async () => {
-    const response = await fetch(`${API_URL.replace('/api/v1', '')}/health`);
+    const response = await authedFetch(`${API_URL.replace('/api/v1', '')}/health`);
     return response.ok;
   },
 };

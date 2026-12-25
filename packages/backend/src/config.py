@@ -95,7 +95,7 @@ class Settings(BaseSettings):
 
     # CORS
     # Browser origins that may call the API. Set CORS_ORIGINS in production; native apps do not use CORS.
-    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000", "http://localhost:8000", "http://localhost:8080"]
+    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000", "http://localhost:8000", "http://localhost:8080"]
     cors_credentials: bool = True
     cors_methods: list[str] = ["*"]
     cors_headers: list[str] = ["*"]

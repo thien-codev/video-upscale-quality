@@ -22,6 +22,7 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
 
     setProgress(currentJob.progress_percentage);
     setJob(currentJob);
+    if (currentJob.status === 'failed') return; // terminal: nothing left to poll, the error is shown below
 
     // Poll for job updates every 1 second
     const pollInterval = setInterval(async () => {
@@ -37,8 +38,6 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
 
         // Auto-navigate to results when complete
         if (updatedJob.status === 'completed') {
-          setTimeout(() => onNavigate('results'), 500);
-        } else if (updatedJob.status === 'failed') {
           setTimeout(() => onNavigate('results'), 500);
         } else if (updatedJob.status === 'cancelled') {
           setTimeout(() => onNavigate('history'), 500);
@@ -167,7 +166,7 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
         {/* Error state if failed */}
         {currentJob.status === 'failed' && (
           <div style={{ marginTop: theme.spacing.xxxl, border: `1px solid ${theme.colors.error}`, padding: `${theme.spacing.lg} ${theme.spacing.md}`, fontSize: '14px', color: theme.colors.error }}>
-            <strong style={{ fontWeight: 600 }}>Error</strong> · {currentJob.error_message || 'Unknown error'}
+            <strong style={{ fontWeight: 600 }}>Error</strong> · {(job ?? currentJob).error_message || 'Unknown error'}
             <div style={{ marginTop: theme.spacing.md }}>
               <Button variant="secondary" size="sm" onClick={() => onNavigate('uploaded')}>
                 Retry
