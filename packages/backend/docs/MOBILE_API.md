@@ -36,6 +36,18 @@ used twice revokes the whole family: sign in again. Store refresh tokens in the 
   so a retry returns the same job and charges once. Signed-in users only.
 * Guests (no account): the response has `access_token`; send it as `X-Job-Token` on status, events, links, download and cancel.
   Free guest limits: HD output, `GUEST_JOBS_PER_DAY` jobs per IP per day.
+* Guest access rules (`X-Job-Token`, enforced in `load_job_for`):
+  * An account job is visible only to its owner (Bearer token). A guest job is visible to whoever sends its `X-Job-Token`.
+  * Status, events, links, thumbnail/preview, download, cancel and delete all follow the same rule.
+  * No access always gives `404 not_found`, never 403, so job ids cannot be probed. An account job ignores `X-Job-Token`.
+  * `Authorization` present but bad or expired is `401`, never a silent guest.
+  * Download: `400 job_not_completed` until the job completes, `410 output_expired` after the retention period.
+  * Cancel: `204` for a pending or processing job and for one that is already cancelled (no second refund);
+    `409 job_not_cancellable` once it is completed or failed.
+  * Guests cannot call `GET /jobs`, `/jobs/credits/wallet` or `/jobs/credits/transactions` (`401`).
+* Job `status` is one of `pending`, `queued`, `processing`, `completed`, `failed`, `cancelled`. Jobs start as `pending`
+  and a worker moves them to `processing`; `queued` is accepted and counted as active but never set today, so show it like
+  `pending`. `completed`, `failed` and `cancelled` are final. There is no stage field: use `progress_percentage`.
 * `GET /jobs` and `GET /jobs/credits/transactions`: `?limit=&cursor=` -> `{items, next_cursor}`.
 * Live status: `GET /jobs/{id}/events` (Server-Sent Events: `progress`, then `completed` / `failed` / `cancelled`).
 * Push: `POST /devices` `{platform: ios|android, token}` once per launch (idempotent). One push when a job completes or fails.
@@ -51,7 +63,8 @@ used twice revokes the whole family: sign in again. Store refresh tokens in the 
 
 ## Credits and purchases
 
-`GET /jobs/credits/wallet`, `POST /jobs/credits/estimate`. In-app purchases: `GET /purchases/products`, then
+`GET /jobs/credits/wallet`, `POST /jobs/credits/estimate`, `GET /jobs/supported-scales?file_type=image|video`
+(typed schemas; the full spec is `docs/openapi.json`, regenerate with `scripts/export_openapi.py`). In-app purchases: `GET /purchases/products`, then
 `POST /purchases/apple {transaction_id}` or `POST /purchases/google {product_id, purchase_token}`. A replay grants nothing.
 
 ## Server settings the mobile features need

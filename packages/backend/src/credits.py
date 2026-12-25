@@ -111,7 +111,7 @@ def format_credits_breakdown(
     # Apply file type multiplier
     multiplier = 1.5 if file_type == "video" else 1.0
     if file_type == "video":
-        breakdown.append({"item": "Video multiplier (×1.5)", "credits": f"subtotal × 0.5"})
+        breakdown.append({"item": "Video multiplier (×1.5)", "credits": round(subtotal * 0.5, 2)})
 
     total = round(subtotal * multiplier, 2)
 

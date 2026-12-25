@@ -13,11 +13,11 @@ from urllib.parse import quote
 import logging
 
 from ..db import get_db
-from ..errors import ApiError
+from ..errors import ApiError, ErrorResponse
 from ..security import get_current_user, get_optional_user, safe_equal
 from ..models import ProcessingJob, CreditWallet, CreditTransaction
 from ..schemas import BatchJobsResponse, ProcessingJobResponse, JobCreatedResponse, JobPage, TransactionPage
-from ..api_models import (CreditEstimateResponse, DeleteJobsResponse, SupportedScalesResponse, WalletResponse)
+from ..api_models import (ACTIVE_JOB_STATUSES, CreditEstimateResponse, DeleteJobsResponse, SupportedScalesResponse, WalletResponse)
 from ..media import media_type_for
 from ..pagination import paginate, DEFAULT_LIMIT, MAX_LIMIT
 from ..ratelimit import enforce_job_creation
@@ -46,7 +46,8 @@ def delete_job_files(job: ProcessingJob) -> None:
 
 
 @router.get("/supported-scales", response_model=SupportedScalesResponse)
-async def get_supported_scales(file_type: str):
+async def get_supported_scales(file_type: str = Query(..., description="'image' or 'video'",
+                                                       json_schema_extra={"enum": ["image", "video"]})):
     """Get supported upscaling scales for a file type.
 
     Args:
@@ -84,7 +85,7 @@ RESOLUTION_LABELS = {
     "video": {2: "1080p", 3: "2k", 4: "4k"},
 }
 RESOLUTION_RANK = {"hd": 1, "1080p": 2, "2k": 3, "4k": 4, "8k": 5}
-ACTIVE_STATUSES = ("pending", "queued", "processing")
+ACTIVE_STATUSES = ACTIVE_JOB_STATUSES
 # Anonymous users may only make the smallest output of each type
 ANONYMOUS_SCALES = {"image": {2}, "video": {2}}
 
@@ -508,7 +509,16 @@ def _stop_active_job(db: Session, job: ProcessingJob, reason: str) -> bool:
     return True
 
 
-@router.post("/{job_id}/cancel", status_code=204)
+GUEST_JOB_RESPONSES = {
+    404: {"model": ErrorResponse, "description": "No such job, or the caller may not see it: an account job needs its "
+          "owner's Bearer token, a guest job needs its X-Job-Token. Never 403, so ids cannot be probed."},
+}
+
+
+@router.post("/{job_id}/cancel", status_code=204, responses={
+    **GUEST_JOB_RESPONSES,
+    409: {"model": ErrorResponse, "description": "job_not_cancellable: the job is already completed or failed. "
+          "Cancelling a cancelled job is a 204 and refunds nothing twice."}})
 async def cancel_job(
     job_id: UUID,
     user_id: Optional[UUID] = Depends(get_optional_user),
@@ -597,7 +607,11 @@ RESULT_FILE_RESPONSE = {
 }
 
 
-@router.get("/{job_id}/download", responses=RESULT_FILE_RESPONSE)
+@router.get("/{job_id}/download", responses={
+    **RESULT_FILE_RESPONSE,
+    **GUEST_JOB_RESPONSES,
+    400: {"model": ErrorResponse, "description": "job_not_completed: the job has no result yet (see status in the details)"},
+    410: {"model": ErrorResponse, "description": "output_expired: the result was deleted after the retention period"}})
 async def download_result(
     job_id: UUID,
     user_id: Optional[UUID] = Depends(get_optional_user),
@@ -608,7 +622,7 @@ async def download_result(
     job = load_job_for(db, job_id, user_id, token)
 
     if job.status != "completed":
-        raise HTTPException(status_code=400, detail=f"Job status is {job.status}, not completed")
+        raise ApiError(400, "job_not_completed", f"Job status is {job.status}, not completed", status=job.status)
 
     if not job.output_file_path:
         raise HTTPException(status_code=404, detail="Output file not found")

@@ -3,8 +3,10 @@
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
-from typing import Optional, Any
+from typing import Literal, Optional, Any
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+
+from .api_models import FileType, JobStatus, TransactionType
 
 
 # ============================================================================
@@ -193,10 +195,12 @@ class ProcessingJobResponse(BaseModel):
     """Processing job response. Server file paths are never returned (issue #17)."""
 
     id: UUID
-    status: str  # 'pending', 'queued', 'processing', 'completed', 'failed', 'cancelled'
-    job_type: str  # 'image_upscale', 'video_upscale'
+    status: JobStatus = Field(description=(
+        "pending: created, waiting for a worker. queued: same as pending (accepted, never set by the API today). "
+        "processing: a worker is running it. completed / failed / cancelled: final, the status never changes again."))
+    job_type: Literal["image_upscale", "video_upscale"]
     input_filename: str
-    input_file_type: str  # 'image' or 'video'
+    input_file_type: FileType
     output_filename: Optional[str] = None  # name of the result file, set when completed
     result_available: bool = False  # True while the result file is still stored
     progress_percentage: int
@@ -246,11 +250,12 @@ class BatchJobsResponse(BaseModel):
 # ============================================================================
 
 class TransactionItem(BaseModel):
-    id: str
-    type: str
-    amount: float
+    id: UUID
+    type: TransactionType = Field(description="reserve = debit when a job starts, refund = credit back after a cancel "
+                                              "or failure, consume = job finished (amount 0, the debit was the reserve), grant = welcome credits")
+    amount: float = Field(description="Negative = credits taken from the wallet, positive = credits added")
     description: Optional[str] = None
-    created_at: str
+    created_at: datetime
 
 
 class TransactionPage(BaseModel):
