@@ -238,7 +238,7 @@ def run_job(job_id: str, worker_id: str = None) -> dict:
     except Exception as e:
         logger.exception(f"Job {job_id} failed: {e}")
         if job is None:
-            return {'status': 'failed', 'error': str(e)}
+            return {'status': 'failed', 'error': _user_error_message(e)}
         try:
             db.rollback()
             db.refresh(job)
@@ -247,19 +247,28 @@ def run_job(job_id: str, worker_id: str = None) -> dict:
                 db.commit()
                 return {'status': 'cancelled'}
             job.status = "failed"
-            job.error_message = str(e)[:4000]
+            job.error_message = _user_error_message(e)
             job.completed_at = datetime.utcnow()
             job.estimated_remaining_seconds = None
             _refund_credits(db, job, "job failed")
             db.commit()
-            publish_job_event(job_id_uuid, 'failed', message=str(e)[:4000])
+            publish_job_event(job_id_uuid, 'failed', message=job.error_message)
         except Exception as db_error:
             logger.error(f"Failed to update job status: {db_error}")
             db.rollback()
-        return {'status': 'failed', 'error': str(e)}
+        return {'status': 'failed', 'error': _user_error_message(e)}
 
     finally:
         db.close()
+
+
+def _user_error_message(exc: Exception) -> str:
+    """What the job's owner sees when processing fails. The full error (and any traceback
+    from the upscaler script) stays in the worker log; it must not reach the UI."""
+    text = str(exc)
+    if "ffprobe" in text:
+        return "The file could not be read as a video. It may be corrupted or not a real video file."
+    return "Processing failed. Please try again with a different file or contact support."
 
 
 @celery_app.task(bind=True)

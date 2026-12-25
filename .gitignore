@@ -78,3 +78,4 @@ weights/
 
 # Temporary files
 *.tmp
+*.rdb

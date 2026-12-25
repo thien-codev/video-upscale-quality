@@ -12,7 +12,9 @@ import { Admin } from './pages/Admin';
 import { History } from './pages/History';
 import { theme, globalStyles } from './theme';
 import { authAPI, jobsAPI, Job, setTokenExpiredHandler } from './services/api';
+import { consumeOAuthFragment } from './oauthFragment';
 import toast, { Toaster } from 'react-hot-toast';
+import { classifyFile, UNSUPPORTED_FILE_MESSAGE } from './fileTypes';
 
 interface UploadedFileData {
   file: File;
@@ -46,24 +48,6 @@ interface AppState {
     format: string;
   };
 }
-
-// Google sign-in returns to the frontend with the result in the URL fragment:
-// #access_token=...&expires_in=... on success, #auth_error=... on failure.
-// Read it once at load, store the token, and remove it from the address bar.
-const consumeOAuthFragment = (): { error: string | null; signedIn: boolean } => {
-  const hash = window.location.hash.replace(/^#/, '');
-  if (!hash) return { error: null, signedIn: false };
-  const params = new URLSearchParams(hash);
-  const token = params.get('access_token');
-  const error = params.get('auth_error');
-  if (!token && !error) return { error: null, signedIn: false };
-  window.history.replaceState(null, '', window.location.pathname + window.location.search);
-  if (token) {
-    localStorage.setItem('token', token);
-    return { error: null, signedIn: true };
-  }
-  return { error, signedIn: false };
-};
 
 const oauthResult = consumeOAuthFragment();
 
@@ -152,8 +136,12 @@ function App() {
 
   const handleUpload = (file: File, addMore: boolean = false) => {
     // Allow upload without login - only require login when processing
+    const mediaType = classifyFile(file);
+    if (!mediaType) {
+      toast.error(UNSUPPORTED_FILE_MESSAGE, { duration: 5000 });
+      return;
+    }
     const fileUrl = URL.createObjectURL(file);
-    const mediaType = file.type.startsWith('video/') ? 'Video' : 'Image';
 
     if (addMore) {
       // Adding more files - append to list
@@ -237,7 +225,8 @@ function App() {
       // Poll for job completion in background
       const completedJob = await jobsAPI.pollJobStatus(jobResponse.id);
       setState((prev) => ({ ...prev, currentJob: completedJob }));
-      navigate(completedJob.status === 'cancelled' ? 'history' : 'results');
+      // A failed job stays on the Processing page, which shows the error and a Retry button
+      navigate({ completed: 'results', cancelled: 'history' }[completedJob.status as string] ?? 'processing');
     } catch (error) {
       console.error('Processing error:', error);
       alert('Error processing file: ' + (error instanceof Error ? error.message : 'Unknown error'));
@@ -250,7 +239,7 @@ function App() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('token');
+    void authAPI.logout();
     setState((prev) => ({ ...prev, isAuthenticated: false, user: null, currentPage: 'signin', currentJob: null }));
   };
 

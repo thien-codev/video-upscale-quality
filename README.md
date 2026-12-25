@@ -60,6 +60,31 @@ npm run dev                       # http://localhost:5173
 
 The dev server talks to `http://localhost:5001/api/v1`. Set `VITE_API_URL` to use another API.
 
+## Main flow
+
+1. **Sign up** at the frontend (http://localhost:5173 in dev). The form takes an email and password and derives the username from the email. Google sign-in is also available when configured. New accounts get 30 welcome credits, which cover about one small job.
+2. **Upload** a video (or image) on the Workspace page. Unsupported file types are rejected in the UI before upload.
+3. **Pick a scale.** For video, 2x / 3x / 4x map to the 1080p / 2K / 4K output tiers, not literal multipliers.
+4. **Watch progress** on the Processing page. A failed job stays there with a plain error message and a Retry button.
+5. **Result.** The Results page previews the video. Use Download to save it.
+
+Plan note: the free plan allows output up to 2K. 4x / 4K needs a paid plan.
+
+The web session renews itself with the refresh token. Logging out revokes the refresh token on the server.
+
+In CPU mode (`UPSCALE_MODE=cpu`) video is upscaled with FFmpeg Lanczos, not Real-ESRGAN.
+
+### End-to-end test
+
+Needs ffmpeg, Playwright, and a running API, Celery worker, Redis and the Vite dev server (`npm run dev` in `packages/frontend`).
+
+```bash
+cd packages/frontend
+NODE_PATH=<dir containing playwright> node e2e/main-flow.spec.mjs
+```
+
+Optional environment overrides: `API`, `WEB`, `QA_DIR`, `EVIDENCE_DIR`, `PY`, `BACKEND_DIR`, `DATABASE_URL`, `WORKER_LOG`. The defaults assume a SQLite database at `/tmp/run/app.db` and a worker log at `/tmp/run/worker.log`, so set these to match your setup.
+
 ## Tests and checks
 
 ```bash

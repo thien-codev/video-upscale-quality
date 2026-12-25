@@ -17,30 +17,31 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
   const [sliderPosition, setSliderPosition] = useState(50);
   const [resultImageUrl, setResultImageUrl] = useState<string | null>(null);
   const sliderContainerRef = React.useRef<HTMLDivElement>(null);
-  const imageRef = React.useRef<HTMLImageElement>(null);
+  const imageRef = React.useRef<HTMLImageElement | HTMLVideoElement>(null);
+  const [originalSize, setOriginalSize] = useState<{ w: number; h: number } | null>(null);
+  const [resultSize, setResultSize] = useState<{ w: number; h: number } | null>(null);
+  const isVideo = currentJob?.input_file_type === 'video';
   const [imageBounds, setImageBounds] = useState({ top: 0, height: 0, left: 0, width: 0 });
 
   const updateImageBounds = React.useCallback(() => {
-    const img = imageRef.current;
+    const media = imageRef.current;
     const container = sliderContainerRef.current;
-    if (!img || !container) return;
+    if (!media || !container) return;
 
     const containerRect = container.getBoundingClientRect();
-    const displayedWidth = img.width;
-    const displayedHeight = img.height;
+    const naturalWidth = media instanceof HTMLVideoElement ? media.videoWidth : media.naturalWidth;
+    const naturalHeight = media instanceof HTMLVideoElement ? media.videoHeight : media.naturalHeight;
+    if (!naturalWidth || !naturalHeight || !containerRect.width || !containerRect.height) return;
 
-    if (displayedWidth === 0 || displayedHeight === 0) return;
-
-
-    let visibleWidth = displayedWidth;
-    let visibleHeight = displayedHeight;
-    let offsetLeft = (containerRect.width - displayedWidth) / 2;
-    let offsetTop = (containerRect.height - displayedHeight) / 2;
+    // The media is drawn with object-fit: contain, so compute the box it really occupies.
+    const fit = Math.min(containerRect.width / naturalWidth, containerRect.height / naturalHeight);
+    const visibleWidth = naturalWidth * fit;
+    const visibleHeight = naturalHeight * fit;
 
     setImageBounds({
-      top: offsetTop,
+      top: (containerRect.height - visibleHeight) / 2,
       height: visibleHeight,
-      left: offsetLeft,
+      left: (containerRect.width - visibleWidth) / 2,
       width: visibleWidth,
     });
   }, []);
@@ -59,12 +60,10 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
 
   useEffect(() => {
     if (!imageRef.current) return;
-    if (imageRef.current.complete) {
-      updateImageBounds();
-    } else {
-      imageRef.current.onload = updateImageBounds;
-    }
-  }, [resultImageUrl, updateImageBounds]);
+    updateImageBounds();
+    window.addEventListener('resize', updateImageBounds);
+    return () => window.removeEventListener('resize', updateImageBounds);
+  }, [resultImageUrl, originalSize, viewMode, updateImageBounds]);
 
   if (!currentJob) {
     return (
@@ -73,6 +72,49 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
       </div>
     );
   }
+
+  // Videos are shown with <video> (muted, looping) so the preview works for both media types.
+  const renderMedia = (
+    src: string,
+    alt: string,
+    style: React.CSSProperties,
+    opts: { ref?: React.Ref<HTMLImageElement | HTMLVideoElement>; onSize?: (size: { w: number; h: number }) => void } = {}
+  ) =>
+    isVideo ? (
+      <video
+        ref={opts.ref as React.Ref<HTMLVideoElement>}
+        src={src}
+        aria-label={alt}
+        data-testid={`results-video-${alt.toLowerCase()}`}
+        muted
+        loop
+        autoPlay
+        playsInline
+        onLoadedMetadata={(e) => {
+          opts.onSize?.({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight });
+          updateImageBounds();
+        }}
+        style={style}
+      />
+    ) : (
+      <img
+        ref={opts.ref as React.Ref<HTMLImageElement>}
+        src={src}
+        alt={alt}
+        draggable={false}
+        onLoad={(e) => {
+          opts.onSize?.({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight });
+          updateImageBounds();
+        }}
+        style={style}
+      />
+    );
+
+  const scaleLabel = String(currentJob.config?.scale ?? '').replace(/x$/, '');
+  const dimensionsLabel =
+    originalSize && resultSize
+      ? `${originalSize.w}×${originalSize.h} → ${resultSize.w}×${resultSize.h}${scaleLabel ? ` · ${scaleLabel}x` : ''}`
+      : 'Loading dimensions…';
 
   const handleDownload = async () => {
     setDownloading(true);
@@ -137,7 +179,7 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
             <SegmentControl options={['Slider', 'Side by side']} value={viewMode} onChange={setViewMode} />
             <div style={{ flex: 1 }} />
             <span style={{ fontFamily: theme.fonts.mono, fontSize: '12px', color: theme.colors.textMuted }}>
-              8192×6144 → 32768×24576 · 4x
+              {dimensionsLabel}
             </span>
           </div>
 
@@ -146,7 +188,7 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
               <div
                 ref={sliderContainerRef}
                 className="results-preview"
-                style={{ position: 'relative', width: '100%', maxWidth: '820px', aspectRatio: '4/3', overflow: 'hidden', borderRadius: theme.borderRadius }}
+                style={{ position: 'relative', width: '100%', maxWidth: '820px', aspectRatio: isVideo ? '16/9' : '4/3', overflow: 'hidden', borderRadius: theme.borderRadius }}
               >
                 {/* Frame border - blue */}
                 <div
@@ -163,40 +205,27 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
 
                 {/* Original image */}
                 {originalImageUrl && (
-                  <img
-                    ref={imageRef}
-                    src={originalImageUrl}
-                    alt="Original"
-                    draggable={false}
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'contain',
-                      userSelect: 'none',
-                      WebkitUserDrag: 'none',
-                    } as React.CSSProperties}
-                  />
+                  renderMedia(originalImageUrl, 'Original', {
+                    position: 'absolute',
+                    inset: 0,
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'contain',
+                    userSelect: 'none',
+                  }, { ref: imageRef, onSize: setOriginalSize })
                 )}
 
                 {/* Result image with clip */}
                 {resultImageUrl ? (
-                  <img
-                    src={resultImageUrl}
-                    alt="Enhanced"
-                    draggable={false}
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'contain',
-                      clipPath: `inset(0 0 0 ${sliderPosition}%)`,
-                      userSelect: 'none',
-                      WebkitUserDrag: 'none',
-                    } as React.CSSProperties}
-                  />
+                  renderMedia(resultImageUrl, 'Enhanced', {
+                    position: 'absolute',
+                    inset: 0,
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'contain',
+                    clipPath: `inset(0 0 0 ${sliderPosition}%)`,
+                    userSelect: 'none',
+                  }, { onSize: setResultSize })
                 ) : (
                   <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#1d2d3d', color: '#f2f2f3' }}>
                     No output file path
@@ -269,17 +298,8 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
             ) : (
               <div className="results-side-by-side" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: theme.spacing.lg, width: '100%', maxWidth: '1200px' }}>
                 {originalImageUrl && (
-                  <div style={{ position: 'relative', aspectRatio: '4/3', overflow: 'hidden', borderRadius: theme.borderRadius }}>
-                    <img
-                      src={originalImageUrl}
-                      alt="Original"
-                      draggable={false}
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'contain',
-                      }}
-                    />
+                  <div style={{ position: 'relative', aspectRatio: isVideo ? '16/9' : '4/3', overflow: 'hidden', borderRadius: theme.borderRadius }}>
+                    {renderMedia(originalImageUrl, 'Original', { width: '100%', height: '100%', objectFit: 'contain' }, { onSize: setOriginalSize })}
                     <span style={{ position: 'absolute', top: '12px', left: '12px', background: 'rgba(29,31,32,0.7)', color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
                       Original
                     </span>
@@ -287,23 +307,14 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
                 )}
 
                 {resultImageUrl ? (
-                  <div style={{ position: 'relative', aspectRatio: '4/3', overflow: 'hidden', borderRadius: theme.borderRadius }}>
-                    <img
-                      src={resultImageUrl}
-                      alt="Enhanced"
-                      draggable={false}
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'contain',
-                      }}
-                    />
+                  <div style={{ position: 'relative', aspectRatio: isVideo ? '16/9' : '4/3', overflow: 'hidden', borderRadius: theme.borderRadius }}>
+                    {renderMedia(resultImageUrl, 'Enhanced', { width: '100%', height: '100%', objectFit: 'contain' }, { onSize: setResultSize })}
                     <span style={{ position: 'absolute', top: '12px', left: '12px', background: theme.colors.primary, color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
                       Enhanced
                     </span>
                   </div>
                 ) : (
-                  <div style={{ position: 'relative', aspectRatio: '4/3', overflow: 'hidden', borderRadius: theme.borderRadius, background: '#1d2d3d', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <div style={{ position: 'relative', aspectRatio: isVideo ? '16/9' : '4/3', overflow: 'hidden', borderRadius: theme.borderRadius, background: '#1d2d3d', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     <div style={{ color: '#f2f2f3' }}>No output file</div>
                   </div>
                 )}
