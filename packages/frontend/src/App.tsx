@@ -11,7 +11,7 @@ import { Settings } from './pages/Settings';
 import { Admin } from './pages/Admin';
 import { History } from './pages/History';
 import { theme, globalStyles } from './theme';
-import { authAPI, jobsAPI, Job, setTokenExpiredHandler } from './services/api';
+import { authAPI, jobsAPI, Job, HttpError, setTokenExpiredHandler } from './services/api';
 import { consumeOAuthFragment } from './oauthFragment';
 import toast, { Toaster } from 'react-hot-toast';
 import { classifyFile, UNSUPPORTED_FILE_MESSAGE } from './fileTypes';
@@ -77,6 +77,10 @@ const accountLink = consumeAccountFragment();
 
 function App() {
   const [authError] = useState<string | null>(oauthResult.error);
+  // Page to return to after signing in (e.g. the upload page)
+  const [returnPage, setReturnPage] = useState<string | null>(null);
+  // Inline message on the upload page (plan limit, login needed) instead of an error modal
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [state, setState] = useState<AppState>({
     currentPage: oauthResult.error || accountLink.resetToken ? 'signin' : billingResult ? 'pricing' : 'home',
     isAuthenticated: !!localStorage.getItem('token'),
@@ -131,6 +135,8 @@ function App() {
   }, [state.isAuthenticated]);
 
   const navigate = (page: string) => {
+    // Remember the upload page so that signing in brings the user back to it
+    if (page === 'signin' && state.currentPage === 'uploaded') setReturnPage('uploaded');
     setState((prev) => ({ ...prev, currentPage: page }));
   };
 
@@ -175,9 +181,11 @@ function App() {
     const scaleNum = parseInt(state.jobSettings.scale) || 4;
     console.log(`🔍 DEBUG: handleStartProcessing - jobSettings.scale='${state.jobSettings.scale}', scaleNum=${scaleNum}`);
     if (!state.isAuthenticated && scaleNum >= 4) {
+      setReturnPage('uploaded');
       navigate('signin');
       return;
     }
+    setExportNotice(null);
 
     // Several files: one batch request, one job per file; follow them in History
     if (state.uploadedFiles.length > 1) {
@@ -229,13 +237,23 @@ function App() {
       navigate({ completed: 'results', cancelled: 'history' }[completedJob.status as string] ?? 'processing');
     } catch (error) {
       console.error('Processing error:', error);
-      alert('Error processing file: ' + (error instanceof Error ? error.message : 'Unknown error'));
-      navigate('uploaded');
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      if (error instanceof HttpError && (error.status === 401 || error.status === 403 || error.status === 402)) {
+        // Plan limit, sign-in needed or no credits: stay on the upload page with a short inline message
+        if (error.status === 401) setReturnPage('uploaded');
+        setExportNotice(error.status === 401 ? `${message}. Sign in to continue.` : message);
+        navigate('uploaded');
+      } else {
+        toast.error('Could not process the file: ' + message);
+        navigate('uploaded');
+      }
     }
   };
 
   const handleLogin = () => {
-    setState((prev) => ({ ...prev, isAuthenticated: true, currentPage: 'home' }));
+    const target = returnPage && state.uploadedFiles.length > 0 ? returnPage : 'home';
+    setReturnPage(null);
+    setState((prev) => ({ ...prev, isAuthenticated: true, currentPage: target }));
   };
 
   const handleLogout = () => {
@@ -289,6 +307,8 @@ function App() {
             isAuthenticated={state.isAuthenticated}
             onLogout={handleLogout}
             user={state.user}
+            notice={exportNotice}
+            onDismissNotice={() => setExportNotice(null)}
           />
         );
       case 'processing':

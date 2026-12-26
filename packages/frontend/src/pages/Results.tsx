@@ -328,9 +328,6 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
             </div>
             <div style={{ flex: 1 }} />
             <Button variant="secondary">Share</Button>
-            <Button onClick={handleDownload} disabled={downloading}>
-              {downloading ? 'Downloading...' : 'Download'}
-            </Button>
           </div>
         </section>
 
@@ -374,25 +371,31 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md, marginTop: 'auto' }}>
-            <Button size="lg" onClick={handleDownload} disabled={downloading} style={{ width: '100%' }}>
-              {downloading ? 'Downloading...' : 'Download Result'}
-            </Button>
+            {/* Same look as the Export button on the upload page */}
+            <button
+              onClick={handleDownload}
+              disabled={downloading}
+              style={{
+                width: '100%',
+                padding: `${theme.spacing.lg} ${theme.spacing.md}`,
+                fontSize: '16px',
+                fontWeight: 600,
+                minHeight: '48px',
+                background: downloading ? theme.colors.disabled : theme.colors.primary,
+                color: '#f2f2f3',
+                border: 'none',
+                borderRadius: theme.borderRadius,
+                cursor: downloading ? 'not-allowed' : 'pointer',
+                transition: 'all 0.3s ease',
+                flexShrink: 0,
+                opacity: downloading ? 0.6 : 1,
+              }}
+            >
+              {downloading ? 'Downloading...' : 'Download'}
+            </button>
             <Button variant="secondary" onClick={() => onNavigate('home')}>
               Process another
             </Button>
-            <button
-              onClick={onLogout}
-              style={{
-                background: 'transparent',
-                border: 0,
-                padding: theme.spacing.md,
-                cursor: 'pointer',
-                fontSize: '14px',
-                color: '#416180',
-              }}
-            >
-              Sign out
-            </button>
           </div>
         </aside>
       </div>
