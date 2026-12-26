@@ -328,9 +328,6 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
             </div>
             <div style={{ flex: 1 }} />
             <Button variant="secondary">Share</Button>
-            <Button onClick={handleDownload} disabled={downloading}>
-              {downloading ? 'Downloading...' : 'Download'}
-            </Button>
           </div>
         </section>
 
@@ -380,19 +377,6 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
             <Button variant="secondary" onClick={() => onNavigate('home')}>
               Process another
             </Button>
-            <button
-              onClick={onLogout}
-              style={{
-                background: 'transparent',
-                border: 0,
-                padding: theme.spacing.md,
-                cursor: 'pointer',
-                fontSize: '14px',
-                color: '#416180',
-              }}
-            >
-              Sign out
-            </button>
           </div>
         </aside>
       </div>

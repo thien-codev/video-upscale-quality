@@ -166,6 +166,15 @@ const getHeaders = (includeAuth = true) => {
 export const BACKEND_URL = API_URL.replace('/api/v1', '');
 export const GOOGLE_LOGIN_URL = `${BACKEND_URL}/auth/google/login`;
 
+// Error that remembers the HTTP status, so the UI can tell plan/login limits from real failures
+export class HttpError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 // Turn a FastAPI error body into a readable message
 const errorMessage = async (response: Response, fallback: string): Promise<string> => {
   try {
@@ -333,10 +342,10 @@ export const jobsAPI = {
 
     // Anonymous users asking for more than the free tier get 401 login_required;
     // that's not an expired session.
-    if (response.status === 401 && !token) throw new Error(await errorMessage(response, 'Please sign in'));
+    if (response.status === 401 && !token) throw new HttpError(await errorMessage(response, 'Please sign in'), 401);
     await handleResponse(response);
     // 402 insufficient credits, 403 plan limit, 429 too many running jobs: show the server's message
-    if (!response.ok) throw new Error(await errorMessage(response, 'Failed to create job'));
+    if (!response.ok) throw new HttpError(await errorMessage(response, 'Failed to create job'), response.status);
     return created;
   },
 

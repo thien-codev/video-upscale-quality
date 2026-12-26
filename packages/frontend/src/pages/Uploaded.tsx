@@ -28,6 +28,8 @@ interface UploadedProps {
   onEnhance: () => void;
   isAuthenticated?: boolean;
   onLogout?: () => void;
+  notice?: string | null;
+  onDismissNotice?: () => void;
   user?: { username: string; email: string } | null;
 }
 
@@ -42,6 +44,8 @@ export const Uploaded: React.FC<UploadedProps> = ({
   onEnhance,
   isAuthenticated = false,
   onLogout,
+  notice,
+  onDismissNotice,
   user,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -500,6 +504,30 @@ export const Uploaded: React.FC<UploadedProps> = ({
           </div>
 
           <div style={{ flex: 1 }} />
+
+          {notice && (
+            <div
+              role="status"
+              data-testid="export-notice"
+              style={{
+                backgroundColor: '#fff3cd',
+                color: '#856404',
+                padding: `${theme.spacing.sm} ${theme.spacing.md}`,
+                borderRadius: theme.borderRadius,
+                fontSize: '13px',
+                marginBottom: theme.spacing.md,
+                display: 'flex',
+                gap: theme.spacing.sm,
+                alignItems: 'center',
+              }}
+            >
+              <span style={{ flex: 1 }}>
+                {notice}{' '}
+                <a onClick={() => onNavigate('pricing')} style={{ cursor: 'pointer', textDecoration: 'underline' }}>See plans</a>
+              </span>
+              <button onClick={onDismissNotice} aria-label="Dismiss" style={{ background: 'transparent', border: 0, cursor: 'pointer', color: 'inherit' }}>×</button>
+            </div>
+          )}
 
           {/* Export Button - Prominent CTA */}
           <button
