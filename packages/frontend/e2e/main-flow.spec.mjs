@@ -32,7 +32,22 @@ const results = {};
 let shotN = 0;
 const LOG_FILE = path.join(EV, 'test-log.txt');
 const log = (m) => { const l = `[${new Date().toISOString().slice(11, 19)}] ${m}`; console.log(l); logLines.push(l); fs.appendFileSync(LOG_FILE, l + '\n'); };
-const record = (id, ok, note = '') => { results[id] = { ok, note }; log(`${ok ? 'PASS' : 'FAIL'} ${id} ${note}`); };
+let curPage = null;
+const REC_DIR = process.env.REC_DIR || ''; // set to record a video per browser context, with PASS/FAIL captions
+const caption = (text, ok) => {
+  if (!REC_DIR || !curPage) return;
+  curPage.evaluate(([t, good]) => {
+    let d = document.getElementById('__cap');
+    if (!d) {
+      d = document.createElement('div'); d.id = '__cap';
+      d.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483647;padding:10px 16px;font:600 16px monospace;color:#fff;pointer-events:none';
+      document.documentElement.appendChild(d);
+    }
+    d.style.background = good ? 'rgba(20,120,50,.92)' : 'rgba(170,30,30,.92)';
+    d.textContent = t;
+  }, [text, ok]).catch(() => {});
+};
+const record = (id, ok, note = '') => { results[id] = { ok, note }; log(`${ok ? 'PASS' : 'FAIL'} ${id} ${note}`); caption(`${ok ? 'PASS' : 'FAIL'} ${id} ${note}`.slice(0, 150), ok); };
 const check = (id, cond, note = '') => record(id, !!cond, note);
 
 // --- auth rate-limit pacing (backend: rate_limit_auth_per_minute per IP) ---
@@ -107,8 +122,10 @@ with e.begin() as c:
 const browser = await chromium.launch();
 const consoleErrors = [];
 async function newCtx(opts = {}, label = 'neg') {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, acceptDownloads: true, ...opts });
+  const rec = REC_DIR ? { recordVideo: { dir: REC_DIR, size: { width: 1280, height: 800 } } } : {};
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, acceptDownloads: true, ...rec, ...opts });
   const page = await ctx.newPage();
+  curPage = page;
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(`[${label}] ${m.text()}`); });
   page.on('pageerror', (e) => consoleErrors.push(`[${label}] pageerror: ${e.message}`));
   return { ctx, page };
