@@ -246,7 +246,7 @@ class CreditWallet(Base):
     @property
     def total_credits(self) -> float:
         """Total available credits."""
-        return self.subscription_credits + self.purchased_credits
+        return round(self.subscription_credits + self.purchased_credits, 2)
 
     def __repr__(self):
         return f"<CreditWallet(user_id={self.user_id}, total={self.total_credits})>"

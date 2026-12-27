@@ -1,31 +1,32 @@
 # Core FastAPI
-fastapi>=0.104.1
+fastapi>=0.104.1,<1.0
+starlette>=0.40.0,<2.0
 uvicorn[standard]>=0.24.0
 python-multipart>=0.0.6
 python-dotenv>=1.0.0
 email-validator>=2.1.0
 
 # Database
-sqlalchemy>=2.0.23
+sqlalchemy>=2.0.23,<2.2
 psycopg[binary]>=3.0.0
-pydantic>=2.5.0
+pydantic>=2.5.0,<3.0
 pydantic-settings>=2.1.0
 
 # Authentication & Security
 python-jose>=3.4.0
-bcrypt>=4.0.0
+bcrypt>=4.0.0,<6.0
 
 # Database migrations
-alembic>=1.13.0
+alembic>=1.13.0,<2.0
 
 # Background Jobs
-celery>=5.3.4
+celery>=5.3.4,<6.0
 redis>=5.0.1
 packaging>=23.0  # needed by kombu's redis transport
 
 # Image Processing (the CPU scripts use Pillow + FFmpeg only; the Apple GPU
 # path needs realesrgan_mlx, installed separately on macOS)
-Pillow>=10.0.0
+Pillow>=10.0.0,<14.0
 numpy>=1.24.0
 
 # Payments

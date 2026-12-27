@@ -95,8 +95,8 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
     }
   };
 
-  const steps = ['Queued', 'Analyzing input', 'Denoising', 'Upscaling', 'Face enhancement', 'Encoding output'];
-  const currentStep = Math.floor((progress || 0) / 15);
+  const steps = ['Queued', 'Analyzing input', 'Denoising', 'Upscaling', 'Encoding output'];
+  const currentStep = Math.floor((progress || 0) / 17);
 
   if (!currentJob) {
     return (

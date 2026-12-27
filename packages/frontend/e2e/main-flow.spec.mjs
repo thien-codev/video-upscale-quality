@@ -2,6 +2,7 @@
 // Plain node script: no @playwright/test dependency.
 //   NODE_PATH=/usr/local/lib/node_modules_global node e2e/main-flow.spec.mjs
 // Env: API, WEB, QA_DIR, EVIDENCE_DIR, PY (python with backend deps), BACKEND_DIR.
+// Optional REC_DIR: record one video per browser context into that directory, with a PASS/FAIL caption bar.
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,6 +20,7 @@ const PY = process.env.PY || '/tmp/venv/bin/python';
 const BACKEND = process.env.BACKEND_DIR || path.resolve(import.meta.dirname, '../../backend');
 const DB_URL = process.env.DATABASE_URL || 'sqlite:////tmp/run/app.db';
 const WORKER_LOG = process.env.WORKER_LOG || '/tmp/run/worker.log';
+const REC_DIR = process.env.REC_DIR || '';
 const JOB_TIMEOUT_MS = 10 * 60 * 1000;
 
 const RUN = Date.now().toString(36).slice(-6);
@@ -33,7 +35,34 @@ const results = {};
 let shotN = 0;
 const LOG_FILE = path.join(EV, 'test-log.txt');
 const log = (m) => { const l = `[${new Date().toISOString().slice(11, 19)}] ${m}`; console.log(l); logLines.push(l); fs.appendFileSync(LOG_FILE, l + '\n'); };
-const record = (id, ok, note = '') => { results[id] = { ok, note }; log(`${ok ? 'PASS' : 'FAIL'} ${id} ${note}`); };
+// Caption bar for recorded videos: the latest PASS/FAIL line is drawn on every open page
+const livePages = new Set();
+let lastCaption = '';
+const captionScript = () => {
+  const draw = () => {
+    const text = sessionStorage.getItem('__qa_cap');
+    let bar = document.getElementById('__qa_cap');
+    if (!text) { bar?.remove(); return; }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = '__qa_cap';
+      bar.setAttribute('aria-hidden', 'true');
+      bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483647;padding:8px 14px;font:600 14px monospace;color:#fff;pointer-events:none;';
+      (document.body || document.documentElement).appendChild(bar);
+    }
+    const [flag, ...rest] = text.split('|');
+    bar.style.background = flag === 'PASS' ? '#1e7a3c' : '#b3261e';
+    bar.textContent = rest.join('|');
+  };
+  document.addEventListener('DOMContentLoaded', draw);
+  setInterval(draw, 500);
+};
+const caption = (ok, text) => {
+  if (!REC_DIR) return;
+  lastCaption = `${ok ? 'PASS' : 'FAIL'}|${ok ? 'PASS' : 'FAIL'} ${text}`.slice(0, 160);
+  for (const p of livePages) p.evaluate((c) => sessionStorage.setItem('__qa_cap', c), lastCaption).catch(() => {});
+};
+const record = (id, ok, note = '') => { results[id] = { ok, note }; log(`${ok ? 'PASS' : 'FAIL'} ${id} ${note}`); caption(ok, `${id} ${note}`); };
 const check = (id, cond, note = '') => record(id, !!cond, note);
 
 // --- auth rate-limit pacing (backend: rate_limit_auth_per_minute per IP) ---
@@ -105,11 +134,19 @@ with e.begin() as c:
   log(`test fixture: set ${username} credits to ${amount}`);
 }
 
+if (REC_DIR) fs.mkdirSync(REC_DIR, { recursive: true });
 const browser = await chromium.launch();
 const consoleErrors = [];
 async function newCtx(opts = {}, label = 'neg') {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, acceptDownloads: true, ...opts });
+  const rec = REC_DIR ? { recordVideo: { dir: REC_DIR, size: { width: 1280, height: 800 } } } : {};
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, acceptDownloads: true, ...rec, ...opts });
+  if (REC_DIR) await ctx.addInitScript(captionScript);
   const page = await ctx.newPage();
+  if (REC_DIR) {
+    livePages.add(page);
+    page.on('close', () => livePages.delete(page));
+    if (lastCaption) page.evaluate((c) => sessionStorage.setItem('__qa_cap', c), lastCaption).catch(() => {});
+  }
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(`[${label}] ${m.text()}`); });
   page.on('pageerror', (e) => consoleErrors.push(`[${label}] pageerror: ${e.message}`));
   return { ctx, page };
@@ -578,7 +615,7 @@ try {
   await gp.locator('[data-testid=add-more-input]').waitFor({ state: 'attached', timeout: 30000 });
   await gp.locator('button', { hasText: /^4x$/ }).click();
   await gp.locator('button', { hasText: /^Export/ }).first().click();
-  const toastOk = await visible(gp.getByText('Sign in required for 4K and 8K upscaling'), 5000);
+  const toastOk = await visible(gp.getByText('Sign in to use 4x and 8x upscaling'), 5000);
   await shot(gp, 'n10-guest-4x-toast');
   const g4 = await api('POST', '/jobs', { form: await fileForm(IN_MP4, { scale: 4, output_format: 'mp4' }) });
   const g2 = await api('POST', '/jobs', { form: await fileForm(IN_MP4, { scale: 2, output_format: 'mp4' }) });
@@ -907,6 +944,18 @@ with e.begin() as c:
     await pg.waitForTimeout(1200);
     const none = (await pg.getByTestId('output-size').count()) === 0 && (await pg.getByTestId('cap-message').count()) === 0;
     check('F8 output size shown when the estimate has it, cap message when capped, old text when absent', size && /128×96/.test(sizeTxt) && cap && none, `size="${sizeTxt}" cap=${cap} absentOk=${none}`);
+    await c.ctx.close();
+  });
+
+  // F9 path-style deep links open the same page as the hash form
+  await flow('F9', async () => {
+    const c = await newCtx({}, 'f9'); const pg = c.page;
+    await pg.goto(`${WEB}/pricing`);
+    const pricing = await visible(pg.getByRole('heading', { name: /simple, transparent pricing/i }), 8000);
+    const url = pg.url();
+    await pg.goto(`${WEB}/results/00000000-0000-0000-0000-000000000000`);
+    const gone = await visible(pg.getByTestId('job-error'), 8000) || await visible(pg.getByTestId('job-loading'), 3000);
+    check('F9 /pricing and /results/<id> open their pages (hash form in the address bar)', pricing && /#\/pricing$/.test(url) && gone, `pricing=${pricing} url=${url} jobPage=${gone}`);
     await c.ctx.close();
   });
 

@@ -606,9 +606,9 @@ export const Uploaded: React.FC<UploadedProps> = ({
               if (isSubmitting) return;
               const scaleNum = parseInt(settings.scale) || 4;
 
-              // Require login for 4x (2K) and 8x (8K) scales
+              // Require login for 4x and 8x scales
               if (!isAuthenticated && scaleNum >= 4) {
-                toast.error('Sign in required for 4K and 8K upscaling', {
+                toast.error('Sign in to use 4x and 8x upscaling', {
                   duration: 4000,
                 });
                 onNavigate('signin');
