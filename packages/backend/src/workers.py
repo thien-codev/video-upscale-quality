@@ -15,7 +15,7 @@ from .processors.base import ImageUpscaleConfig, VideoUpscaleConfig
 from .ledger import refund_job
 from .processors.runner import run_command
 from .storage import get_storage, output_key
-from .utils import get_resolution_suffix
+from .utils import output_filename
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -50,6 +50,14 @@ def publish_job_event(job_id: UUID, event_type: str, progress: int = None, messa
         db.rollback()
     finally:
         db.close()
+
+
+def _target_size(job: ProcessingJob):
+    """The exact (width, height) computed when the job was created; None for older jobs."""
+    cfg = job.config or {}
+    if cfg.get("output_width") and cfg.get("output_height"):
+        return int(cfg["output_width"]), int(cfg["output_height"])
+    return None
 
 
 def _output_format(job: ProcessingJob) -> str:
@@ -92,12 +100,13 @@ def _upscale_image(job: ProcessingJob, input_path: Path, out_dir: Path, progress
         raise Exception("Image upscaler is not available")
 
     scale = int(job.config.get('scale', 4))
-    output_path = out_dir / f"{Path(job.input_filename).stem}{get_resolution_suffix(scale, 'image')}.{_output_format(job)}"
+    output_path = out_dir / output_filename(job.input_filename, _output_format(job))
     config = ImageUpscaleConfig(
         scale_factor=scale,
         denoise_strength=job.config.get('denoise_strength', 0.0),
         sharpening=job.config.get('sharpening', 0.0),
         output_format=job.config.get('output_format', None),
+        target_size=_target_size(job),
     )
     logger.info(f"Image upscale: input={input_path}, output={output_path}, scale={scale}")
     result = upscaler.upscale(input_path=input_path, output_path=output_path, config=config,
@@ -115,11 +124,11 @@ def _upscale_video(job: ProcessingJob, input_path: Path, out_dir: Path, progress
         raise Exception("Video upscaler is not available")
 
     scale = int(job.config.get('scale', 4))
-    stem = Path(job.input_filename).stem
-    out = out_dir / f"{stem}{get_resolution_suffix(scale, 'video')}.{_output_format(job)}"
-    config = VideoUpscaleConfig(scale_factor=scale, denoise_strength=job.config.get('denoise_strength', 0.0))
+    out = out_dir / output_filename(job.input_filename, _output_format(job))
+    config = VideoUpscaleConfig(scale_factor=scale, denoise_strength=job.config.get('denoise_strength', 0.0),
+                                target_size=_target_size(job))
 
-    if scale == 3 and not upscaler.use_cpu:
+    if scale == 3 and not upscaler.use_cpu and not config.target_size:
         # GPU 2K path: AI 1080p then Lanczos to 2560x1440
         script_path = Path(settings.upscale_script_dir) / "video" / "upscale_video_2k.py"
         cmd = [sys.executable, str(script_path), str(input_path), "-o", str(out),
@@ -150,9 +159,10 @@ def _upscale_video(job: ProcessingJob, input_path: Path, out_dir: Path, progress
     return {'output': output, 'processing_time_seconds': result['processing_time_seconds']}
 
 
-def run_job(job_id: str, worker_id: str = None) -> dict:
+def run_job(job_id: str, worker_id: str = None, redelivered: bool = False) -> dict:
     """Process one job: fetch the input from storage, run the upscaler, store the
-    result, and settle credits."""
+    result, and settle credits. `redelivered` is set when the broker hands the task out again after
+    a worker died (acks_late): then a job still marked processing is taken over instead of skipped."""
     db = SessionLocal()
     job_id_uuid = UUID(job_id)
     job = None
@@ -164,11 +174,14 @@ def run_job(job_id: str, worker_id: str = None) -> dict:
             logger.error(f"Job not found: {job_id}")
             return {'status': 'failed', 'error': 'Job not found'}
 
-        # Claim the job: only a pending/queued job starts (a cancelled one is skipped)
+        # Claim the job: only a pending/queued job starts (a cancelled one is skipped). A redelivered
+        # task may also take over a job whose worker died while it was processing.
+        startable = ("pending", "queued", "processing") if redelivered else ("pending", "queued")
         claimed = db.query(ProcessingJob).filter(
-            ProcessingJob.id == job_id_uuid, ProcessingJob.status.in_(("pending", "queued"))
+            ProcessingJob.id == job_id_uuid, ProcessingJob.status.in_(startable)
         ).update({ProcessingJob.status: "processing", ProcessingJob.started_at: datetime.utcnow(),
-                  ProcessingJob.worker_id: worker_id}, synchronize_session=False)
+                  ProcessingJob.worker_id: worker_id, ProcessingJob.progress_percentage: 0},
+                 synchronize_session=False)
         db.commit()
         db.refresh(job)
         if not claimed:
@@ -274,10 +287,10 @@ def _user_error_message(exc: Exception) -> str:
 @celery_app.task(bind=True)
 def process_image_upscale(self, job_id: str):
     """Background task to upscale an image."""
-    return run_job(job_id, worker_id=self.request.hostname)
+    return run_job(job_id, worker_id=self.request.hostname, redelivered=bool(self.request.delivery_info and self.request.delivery_info.get("redelivered")))
 
 
 @celery_app.task(bind=True)
 def process_video_upscale(self, job_id: str):
     """Background task to upscale a video."""
-    return run_job(job_id, worker_id=self.request.hostname)
+    return run_job(job_id, worker_id=self.request.hostname, redelivered=bool(self.request.delivery_info and self.request.delivery_info.get("redelivered")))

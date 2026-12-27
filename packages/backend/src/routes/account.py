@@ -17,17 +17,22 @@ from ..config import get_settings
 from ..db import get_db
 from ..mailer import send_mail
 from ..errors import ApiError
+from ..ratelimit import limit_by_ip
 from ..models import AuthToken, CreditTransaction, Device, Payment, ProcessingJob, User
 from ..schemas import DeleteAccountRequest, ChangePasswordRequest, ForgotPasswordRequest, ResetPasswordRequest, VerifyEmailRequest
-from ..security import get_current_user, hash_password, verify_password
+from fastapi.security import HTTPAuthorizationCredentials
+
+from ..security import decode_access_token, get_current_user, hash_password, security, verify_password
 from ..models import RefreshToken
 
 
-def revoke_all_refresh_tokens(db, user_id) -> None:
-    """Revoke every refresh token of the account (password change, reset, sign out everywhere)."""
-    db.query(RefreshToken).filter(
-        RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None)
-    ).update({RefreshToken.revoked_at: datetime.utcnow()}, synchronize_session=False)
+def revoke_all_refresh_tokens(db, user_id, keep_family=None) -> None:
+    """Revoke every refresh token of the account (password change, reset, sign out everywhere).
+    Revoking a sign-in also ends its access tokens at once (the "sid" check). keep_family spares one sign-in."""
+    query = db.query(RefreshToken).filter(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+    if keep_family is not None:
+        query = query.filter(RefreshToken.family_id != keep_family)
+    query.update({RefreshToken.revoked_at: datetime.utcnow()}, synchronize_session=False)
 
 router = APIRouter(prefix="/auth")
 logger = logging.getLogger(__name__)
@@ -82,7 +87,8 @@ def send_verification_email(db: Session, user: User) -> None:
     )
 
 
-@router.post("/password/forgot", status_code=status.HTTP_202_ACCEPTED, response_model=MessageResponse)
+@router.post("/password/forgot", status_code=status.HTTP_202_ACCEPTED, response_model=MessageResponse,
+             dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
 def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
     """Email a reset link. Always answers the same way so it can't be used to
     find out which emails have accounts."""
@@ -123,6 +129,7 @@ def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
 def change_password(
     body: ChangePasswordRequest,
     user_id: UUID = Depends(get_current_user),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     db: Session = Depends(get_db),
 ):
     """Change the password; the current password is required."""
@@ -137,7 +144,12 @@ def change_password(
     if verify_password(body.new_password, user.password_hash):
         raise HTTPException(status_code=400, detail={"code": "same_password", "message": "The new password must be different"})
     user.password_hash = hash_password(body.new_password)
-    revoke_all_refresh_tokens(db, user.id)  # a new password ends every other sign-in
+    # A new password ends every other sign-in; the one that just proved the old password stays
+    try:
+        current_family = UUID(str(decode_access_token(credentials.credentials).get("sid")))
+    except Exception:
+        current_family = None
+    revoke_all_refresh_tokens(db, user.id, keep_family=current_family)
     db.commit()
     logger.info("password changed", extra={"user_id": str(user.id)})
 
@@ -150,7 +162,8 @@ def verify_email(body: VerifyEmailRequest, db: Session = Depends(get_db)):
     return {"message": "Your email address is confirmed.", "email": user.email}
 
 
-@router.post("/email/verify/resend", status_code=status.HTTP_202_ACCEPTED, response_model=MessageResponse)
+@router.post("/email/verify/resend", status_code=status.HTTP_202_ACCEPTED, response_model=MessageResponse,
+             dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
 def resend_verification(user_id: UUID = Depends(get_current_user), db: Session = Depends(get_db)):
     user = db.query(User).filter(User.id == user_id).first()
     if not user:

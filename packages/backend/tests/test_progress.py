@@ -86,4 +86,4 @@ def test_4k_video_job_writes_progress_and_eta(app_client, auth_headers, queued, 
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                           "-of", "csv=p=0", str(__import__("src.storage", fromlist=["get_storage"]).get_storage().local_path(job.output_file_path))],
                          capture_output=True, text=True).stdout.strip()
-    assert out == "3840,2160"
+    assert out == "2560,1440"  # 640x360 source x 4: a true multiple (not forced to 3840x2160)

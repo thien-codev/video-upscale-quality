@@ -41,7 +41,7 @@ export const AccountSecurity: React.FC<Props> = ({ user }) => {
   };
 
   return (
-    <section data-testid="account-security" style={{ border: `1px solid ${theme.colors.border}`, borderRadius: theme.borderRadius, padding: theme.spacing.xxl, marginBottom: theme.spacing.xxxl }}>
+    <section data-testid="account-security" className="account-security" style={{ border: `1px solid ${theme.colors.border}`, borderRadius: theme.borderRadius, padding: theme.spacing.xxl, marginBottom: theme.spacing.xxxl }}>
       <h2 style={{ fontSize: '18px', fontWeight: 600, marginBottom: theme.spacing.md }}>Account</h2>
       <div style={{ fontSize: '14px', marginBottom: theme.spacing.xl }}>
         {user.email} ·{' '}
@@ -64,7 +64,14 @@ export const AccountSecurity: React.FC<Props> = ({ user }) => {
           You sign in with Google. To add a password, use “Forgot password?” on the sign-in page.
         </p>
       )}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: theme.spacing.md, alignItems: 'end', maxWidth: 720 }}>
+      <style>{`
+        @media (max-width: 640px) {
+          .account-security { padding: 16px !important; }
+          .account-security .password-grid { grid-template-columns: minmax(0, 1fr) !important; }
+          .account-security label, .account-security input { min-width: 0; width: 100%; box-sizing: border-box; }
+        }
+      `}</style>
+      <div className="password-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: theme.spacing.md, alignItems: 'end', maxWidth: 720 }}>
         <Input label="Current password" name="current_password" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
         <Input label="New password" name="new_password" type="password" autoComplete="new-password" placeholder="8+ characters, 1 uppercase, 1 digit" value={next} onChange={(e) => setNext(e.target.value)} />
         <Button onClick={changePassword} disabled={busy || !current || !next}>{busy ? 'Saving…' : 'Change'}</Button>

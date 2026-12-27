@@ -10,7 +10,7 @@ from .conftest import make_user, png_bytes
 
 BACKEND = Path(__file__).resolve().parents[1]
 API = "/api/v1/jobs"
-STATUSES = ["pending", "queued", "processing", "completed", "failed", "cancelled"]
+STATUSES = ["pending", "queued", "processing", "completed", "failed", "cancelled", "expired"]
 
 
 def _schema(spec, ref):

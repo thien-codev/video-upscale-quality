@@ -534,6 +534,8 @@
         "properties": {
           "denoise": {
             "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
             "title": "Denoise",
             "type": "integer"
           },
@@ -564,6 +566,8 @@
           },
           "sharpening": {
             "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
             "title": "Sharpening",
             "type": "integer"
           }
@@ -578,6 +582,8 @@
         "properties": {
           "denoise": {
             "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
             "title": "Denoise",
             "type": "integer"
           },
@@ -604,6 +610,8 @@
           },
           "sharpening": {
             "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
             "title": "Sharpening",
             "type": "integer"
           }
@@ -618,6 +626,8 @@
         "properties": {
           "denoise": {
             "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
             "title": "Denoise",
             "type": "integer"
           },
@@ -627,11 +637,16 @@
             "type": "boolean"
           },
           "file_size_mb": {
+            "minimum": 0.0,
             "title": "File Size Mb",
             "type": "number"
           },
           "file_type": {
             "default": "image",
+            "enum": [
+              "image",
+              "video"
+            ],
             "title": "File Type",
             "type": "string"
           },
@@ -642,8 +657,38 @@
           },
           "sharpening": {
             "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
             "title": "Sharpening",
             "type": "integer"
+          },
+          "source_height": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Height of the file in pixels (optional)",
+            "title": "Source Height"
+          },
+          "source_width": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Width of the file in pixels (optional)",
+            "title": "Source Width"
           }
         },
         "required": [
@@ -755,7 +800,7 @@
             "type": "boolean"
           },
           "filename": {
-            "maxLength": 255,
+            "maxLength": 1024,
             "minLength": 1,
             "title": "Filename",
             "type": "string"
@@ -782,6 +827,33 @@
             "exclusiveMinimum": 0.0,
             "title": "Size",
             "type": "integer"
+          },
+          "source_height": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Height"
+          },
+          "source_width": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pixel size of the file, if the client knows it. With both, the output size and the plan limit are checked now instead of when the upload completes.",
+            "title": "Source Width"
           }
         },
         "required": [
@@ -875,6 +947,65 @@
             ],
             "title": "Credits Required",
             "type": "number"
+          },
+          "effective_scale": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "output width / source width; lower than the requested scale when the 4K cap applies",
+            "examples": [
+              4.0
+            ],
+            "title": "Effective Scale"
+          },
+          "output_height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "examples": [
+              2160
+            ],
+            "title": "Output Height"
+          },
+          "output_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "hd, 1080p, 2k or 4k: the smallest standard size that holds the result",
+            "examples": [
+              "4k"
+            ],
+            "title": "Output Label"
+          },
+          "output_width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Result width in pixels: source x scale, capped at 4K",
+            "examples": [
+              3840
+            ],
+            "title": "Output Width"
           }
         },
         "required": [
@@ -1280,7 +1411,8 @@
               "processing",
               "completed",
               "failed",
-              "cancelled"
+              "cancelled",
+              "expired"
             ],
             "title": "Status",
             "type": "string"
@@ -1599,7 +1731,8 @@
               "processing",
               "completed",
               "failed",
-              "cancelled"
+              "cancelled",
+              "expired"
             ],
             "title": "Status",
             "type": "string"
@@ -1858,6 +1991,35 @@
             ],
             "title": "Label",
             "type": "string"
+          },
+          "output_height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "examples": [
+              2160
+            ],
+            "title": "Output Height"
+          },
+          "output_width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Example result width for the example source below",
+            "examples": [
+              3840
+            ],
+            "title": "Output Width"
           },
           "resolution": {
             "description": "Output size for a 960x540 (video) / 640x360 (image) source, WxH",
@@ -6128,7 +6290,7 @@
         ]
       },
       "post": {
-        "description": "Create an upscaling job.\n\nGuests get an `access_token` in the response: keep it, and send it as the\nX-Job-Token header to read, download or cancel the job.\n\nSigned-in clients may send an Idempotency-Key header. Repeating the request with\nthe same key returns the same job(s) without a second upload or charge.\n\n- Anonymous: HD image / 1080p video only\n- Signed in: limited by the plan (max resolution, concurrent jobs) and credits\n\nErrors carry a code: login_required (401), insufficient_credits (402),\nplan_resolution_limit (403), concurrent_job_limit (429).",
+        "description": "Create an upscaling job.\n\nGuests get an `access_token` in the response: keep it, and send it as the\nX-Job-Token header to read, download or cancel the job.\n\nSigned-in clients should send an Idempotency-Key header (any unique string, e.g. a UUID per\nclick, reused when the same request is retried). Repeating the request with the same key returns\nthe same job(s) without a second upload or charge; a different upload under the same key is a\n409 idempotency_conflict.\n\nThe result is source size x scale (a true multiple, e.g. 2x of 1280x720 is 2560x1440), capped at\n4K (3840x2160, mirrored for portrait). A source that already reaches the cap gets a 400\nsource_too_large_for_scale. Empty, damaged or renamed files get a 400 (empty_file, invalid_image,\ninvalid_video, no_video_stream) before any credit is charged.\n\n- Anonymous: HD image / 1080p video only\n- Signed in: limited by the plan (max resolution, concurrent jobs) and credits\n\nErrors carry a code: login_required (401), insufficient_credits (402),\nplan_resolution_limit (403), concurrent_job_limit (429).",
         "operationId": "create_job_api_v1_jobs_post",
         "parameters": [
           {
@@ -6420,7 +6582,7 @@
     },
     "/api/v1/jobs/credits/estimate": {
       "post": {
-        "description": "Estimate credits required for an upscaling job. No authentication needed.",
+        "description": "Estimate credits required for an upscaling job. No authentication needed.\n\nSend source_width and source_height to price the real result (source x scale, capped at 4K);\nthe response then carries output_width, output_height, effective_scale and output_label, and a\nsource that already reaches the cap gets the same 400 source_too_large_for_scale as an upload.\nWithout them the nominal scale is priced and the output fields are null.",
         "operationId": "estimate_credits_api_v1_jobs_credits_estimate_post",
         "requestBody": {
           "content": {
@@ -6806,7 +6968,7 @@
     },
     "/api/v1/jobs/supported-scales": {
       "get": {
-        "description": "Get supported upscaling scales for a file type.\n\nArgs:\n    file_type: \"image\" or \"video\"\n\nReturns:\n    {\"supported_scales\": [2, 4], \"options\": [{scale: 2, label: \"HD\", resolution: \"1280x720\"}, ...]}",
+        "description": "Get supported upscaling scales for a file type.\n\nA scale is a true multiple of the source size (2x of 1920x1080 is 3840x2160), capped at 4K\n(3840x2160, or 2160x3840 for portrait); the real size is computed per file. `resolution` shows\nthe result for an example source (640x360 image, 960x540 video).\n\nReturns:\n    {\"supported_scales\": [2, 4], \"options\": [{scale: 2, label: \"HD\", resolution: \"1280x720\"}, ...]}",
         "operationId": "get_supported_scales_api_v1_jobs_supported_scales_get",
         "parameters": [
           {
@@ -7467,7 +7629,7 @@
                 }
               }
             },
-            "description": "output_expired: the result was deleted after the retention period"
+            "description": "output_expired: the result was deleted after the retention period (the job shows status 'expired')"
           },
           "413": {
             "content": {

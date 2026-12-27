@@ -33,8 +33,10 @@ from ..errors import ApiError
 from ..models import ProcessingJob, UploadSession
 from ..ratelimit import enforce_job_creation
 from ..schemas import JobCreatedResponse
+from ..utils import stored_input_filename
 from ..security import get_optional_user
-from .jobs import (_file_type, _validate_scale, check_plan_limits, create_jobs,
+from ..scaling import compute_output_size
+from .jobs import (_file_type, _validate_scale, check_plan_limits, check_plan_resolution, create_jobs,
                    get_job_token, hash_job_token)
 
 router = APIRouter(prefix="/uploads")
@@ -43,13 +45,17 @@ READ_BLOCK = 1024 * 1024
 
 
 class CreateUploadRequest(BaseModel):
-    filename: str = Field(min_length=1, max_length=255)
+    filename: str = Field(min_length=1, max_length=1024)
     size: int = Field(gt=0, description="Total file size in bytes")
     scale: int = 4
     denoise: int = Field(0, ge=0, le=100)
     sharpening: int = Field(0, ge=0, le=100)
     face_enhance_enabled: bool = False
     output_format: str = "png"
+    source_width: Optional[int] = Field(None, ge=1, le=100000, description=(
+        "Pixel size of the file, if the client knows it. With both, the output size and the plan limit are checked "
+        "now instead of when the upload completes."))
+    source_height: Optional[int] = Field(None, ge=1, le=100000)
 
 
 class UploadStatus(BaseModel):
@@ -113,13 +119,16 @@ def create_upload(
                        max_mb=settings.max_file_size_mb)
     _validate_scale(file_type, body.scale)
     check_plan_limits(db, user_id, [file_type], body.scale)
+    if body.source_width and body.source_height:
+        out = compute_output_size(body.source_width, body.source_height, body.scale, even=file_type == "video")
+        check_plan_resolution(db, user_id, file_type, out.width, out.height)
 
     token = token_hash = None
     if user_id is None:
         token = secrets.token_urlsafe(32)
         token_hash = hash_job_token(token)
     session = UploadSession(
-        id=uuid4(), user_id=user_id, token_hash=token_hash, filename=body.filename, file_type=file_type,
+        id=uuid4(), user_id=user_id, token_hash=token_hash, filename=stored_input_filename(body.filename), file_type=file_type,
         size=body.size, offset=0,
         params={"scale": body.scale, "denoise": body.denoise, "sharpening": body.sharpening,
                 "face_enhance_enabled": body.face_enhance_enabled, "output_format": body.output_format},

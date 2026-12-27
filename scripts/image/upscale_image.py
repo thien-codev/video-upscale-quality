@@ -14,8 +14,12 @@ def print_progress(msg):
     sys.stdout.flush()
 
 
-def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int = 256, denoise_strength: float = 0.5, sharpening: float = 0.0, output_format: str = None) -> None:
-    """Upscale a single image using Real-ESRGAN MLX with optional sharpening."""
+def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int = 256, denoise_strength: float = 0.5, sharpening: float = 0.0, output_format: str = None,
+                  size: tuple = None) -> None:
+    """Upscale a single image using Real-ESRGAN MLX with optional sharpening.
+
+    size (W, H) is the exact output the backend computed (source x scale, capped at 4K). The model
+    pass is the smallest that reaches it (2x or 4x), then Lanczos fits it exactly."""
 
     print(f"🖼️  Upscaling image: {input_path}")
 
@@ -38,6 +42,10 @@ def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int
             "Real-ESRGAN MLX is not installed.\n"
             "Install with: python -m pip install -e ./realesrgan-mlx"
         ) from exc
+
+    if size:
+        ratio = max(size[0] / img.size[0], size[1] / img.size[1])
+        scale = 2 if ratio <= 2 else 4  # never run a bigger model pass than the target needs
 
     # Handle 8x as double upscaling (4x + 2x)
     if scale == 8:
@@ -107,6 +115,9 @@ def upscale_image(input_path: Path, output_path: Path, scale: int = 4, tile: int
 
         print_progress("PROGRESS: 75")
 
+    if size and upscaled_img.size != tuple(size):
+        upscaled_img = upscaled_img.resize(tuple(size), Image.Resampling.LANCZOS)
+
     # Apply sharpening if requested (slider 0-100 → factor 1.0-2.0)
     if sharpening > 0:
         sharpening_factor = 1.0 + (sharpening / 100.0)
@@ -146,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--denoise-strength", type=float, default=0.5, help="Denoise strength (0=max, 1=preserve noise)")
     parser.add_argument("--sharpening", type=float, default=0.0, help="Sharpening strength (0-100, 0=none, 100=max)")
     parser.add_argument("--output-format", type=str, default=None, help="Output format (jpg, png, webp, etc)")
+    parser.add_argument("--size", type=str, default=None, help="Exact output size WxH (overrides --scale)")
 
     args = parser.parse_args(argv)
 
@@ -155,7 +167,8 @@ def main(argv: list[str] | None = None) -> int:
 
     output_path = args.output or input_path.with_stem(f"{input_path.stem}_{args.scale}x")
 
-    upscale_image(input_path, output_path, args.scale, args.tile, args.denoise_strength, args.sharpening, args.output_format)
+    upscale_image(input_path, output_path, args.scale, args.tile, args.denoise_strength, args.sharpening, args.output_format,
+                  size=tuple(int(v) for v in args.size.lower().split('x')) if args.size else None)
     return 0
 
 

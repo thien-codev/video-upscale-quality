@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 from src.models import CreditTransaction, CreditWallet, ProcessingJob, User
 
-from .conftest import make_user, png_bytes
+from .conftest import make_user, mp4_bytes, png_bytes
 
 JOBS = "/api/v1/jobs"
 
@@ -124,15 +124,17 @@ def test_cleanup_task_removes_files_of_expired_jobs(app_client, auth_headers, qu
 
 def test_stored_target_resolution_matches_the_output_size(app_client, auth_headers, queued, db_session):
     from src.utils import get_target_resolution
-    job_id = _post(app_client, auth_headers, scale=4).json()["id"]  # image 4x = 2K
+    job_id = _post(app_client, auth_headers, scale=4).json()["id"]  # 32x24 image, 4x = a true multiple
     job = db_session.get(ProcessingJob, uuid.UUID(job_id))
-    assert job.config["target_resolution"] == get_target_resolution(4, "image") == "2560x1440"
+    assert job.config["target_resolution"] == "128x96"
+    assert (job.config["output_width"], job.config["output_height"]) == (128, 96)
+    assert get_target_resolution(4, "image") == "2560x1440"  # the nominal fallback for jobs without real sizes
     job.status = "completed"  # the free plan runs one job at a time
     db_session.query(CreditWallet).one().purchased_credits += 100
     db_session.commit()
 
     r = app_client.post(JOBS, headers=auth_headers,
-                        files={"file": ("v.mp4", b"\x00" * 100, "video/mp4")}, data={"scale": "2"})
+                        files={"file": ("v.mp4", mp4_bytes(960, 540), "video/mp4")}, data={"scale": "2"})
     assert r.status_code == 200, r.text
     vjob = db_session.get(ProcessingJob, uuid.UUID(r.json()["id"]))
     assert vjob.config["target_resolution"] == "1920x1080"

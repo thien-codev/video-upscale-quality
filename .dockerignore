@@ -3,8 +3,13 @@
 **/__pycache__
 **/.pytest_cache
 **/.env
+**/.env.*
+!**/.env.production.example
 **/*.db
+**/dump.rdb
 .git
 realesrgan-mlx
 *.jpg
 !scripts/**
+evidence
+docs

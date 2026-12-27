@@ -8,7 +8,7 @@ FACE_ENHANCE_AVAILABLE = False
 
 def calculate_job_credits(
     file_size_mb: float,
-    scale: int,
+    scale: float,
     file_type: str,
     denoise_enabled: bool = False,
     sharpening_enabled: bool = False,
@@ -19,7 +19,7 @@ def calculate_job_credits(
 
     Args:
         file_size_mb: File size in megabytes
-        scale: Upscaling factor (2, 3, 4, 8)
+        scale: Upscaling factor actually applied (output width / source width; 2, 3, 4, 8 unless the 4K cap lowered it)
         file_type: 'image' or 'video'
         denoise_enabled: Whether denoising is enabled
         sharpening_enabled: Whether sharpening is enabled
@@ -69,7 +69,7 @@ def calculate_job_credits(
 
 def format_credits_breakdown(
     file_size_mb: float,
-    scale: int,
+    scale: float,
     file_type: str,
     denoise_enabled: bool = False,
     sharpening_enabled: bool = False,
@@ -92,8 +92,8 @@ def format_credits_breakdown(
     breakdown.append({"item": f"File size ({file_size_mb}MB × 0.5)", "credits": file_size_cost})
 
     # Scale cost
-    scale_cost = scale * 2.0
-    breakdown.append({"item": f"Upscaling ({scale}× × 2)", "credits": scale_cost})
+    scale_cost = round(scale * 2.0, 2)
+    breakdown.append({"item": f"Upscaling ({scale:g}× × 2)", "credits": scale_cost})
 
     # Enhancements
     if denoise_enabled:

@@ -1,0 +1,58 @@
+# Caddy gets and renews HTTPS certificates for $DOMAIN automatically.
+# Ports 80 and 443 must be reachable from the internet and DNS must point at this server.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	@compress not header Accept text/event-stream
+	encode @compress zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Frame-Options "DENY"
+		# style-src needs 'unsafe-inline': the React app uses inline style={...} attributes
+		# (hundreds of them) and Google Fonts CSS. Scripts stay 'self' only.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Upload routes: large body allowed (batch uploads can exceed one file). Other API routes: 1MB.
+	@upload path /api/v1/jobs* /api/v1/uploads*
+	handle @upload {
+		request_body {
+			max_size {$MAX_UPLOAD_BODY:10GB}
+		}
+		reverse_proxy api:5000 {
+			header_up X-Forwarded-For {remote_host}
+			flush_interval -1
+			transport http {
+				read_timeout 1h
+				write_timeout 1h
+			}
+		}
+	}
+
+	# Live job events (SSE) and long requests: do not buffer
+	@api path /api/* /auth/google /auth/google/* /health
+	handle @api {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy api:5000 {
+			# Replace (never append to) the client-supplied header so rate limits cannot be spoofed
+			header_up X-Forwarded-For {remote_host}
+			flush_interval -1
+			transport http {
+				read_timeout 1h
+				write_timeout 1h
+			}
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:80
+	}
+}

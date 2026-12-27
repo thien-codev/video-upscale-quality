@@ -66,3 +66,53 @@ def get_supported_scales(file_type: str = "image") -> list[int]:
         return [2, 4, 8]  # 8x = 4x + 2x double upscaling
     else:  # video
         return [2, 3, 4]
+
+
+# ---- file names (R6) ----
+
+import re
+import unicodedata
+from pathlib import PurePosixPath
+from urllib.parse import quote
+
+MAX_STORED_FILENAME = 255  # processing_jobs.input_filename is String(255)
+MAX_OUTPUT_FILENAME = 200  # storage.safe_filename keeps at most 200 characters of a key segment
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")  # control and bidi override characters
+
+
+def clean_filename(name: str) -> str:
+    """A client-supplied file name made safe to store and show: no folders, no control or
+    direction-override characters, Unicode normalised (NFC). Never empty."""
+    name = unicodedata.normalize("NFC", name or "")
+    name = _CONTROL.sub("", name.replace("\\", "/"))
+    name = PurePosixPath(name).name.strip().strip(".") if name.strip("./") else ""
+    return name or "file"
+
+
+def truncate_filename(name: str, limit: int = MAX_STORED_FILENAME) -> str:
+    """Cut the stem so the whole name fits `limit` characters; the extension is kept."""
+    if len(name) <= limit:
+        return name
+    ext = PurePosixPath(name).suffix
+    if len(ext) > 16:  # not a real extension
+        ext = ""
+    return name[: max(1, limit - len(ext))] + ext
+
+
+def stored_input_filename(name: str) -> str:
+    return truncate_filename(clean_filename(name), MAX_STORED_FILENAME)
+
+
+def output_filename(input_filename: str, ext: str) -> str:
+    """'a.b.mp4' + 'mp4' -> 'a.b_upscaled.mp4'. The stem is shortened (never the extension) to fit the key limit."""
+    stem = PurePosixPath(clean_filename(input_filename)).stem or "file"
+    suffix = f"_upscaled.{ext.lstrip('.')}"
+    return stem[: max(1, MAX_OUTPUT_FILENAME - len(suffix))] + suffix
+
+
+def content_disposition(filename: str, disposition: str = "attachment") -> str:
+    """Content-Disposition with an ASCII fallback and the real name as RFC 5987 filename*."""
+    filename = clean_filename(filename)
+    fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
+    fallback = fallback.strip() or "download"
+    return f"{disposition}; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"

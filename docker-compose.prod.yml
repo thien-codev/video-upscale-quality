@@ -1,0 +1,214 @@
+# Production stack for ONE CPU-only VPS (8 vCPU / 16 GB). Only Caddy publishes ports (80/443).
+#   cp .env.production.example .env   # fill every value
+#   docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+# Storage: STORAGE_BACKEND=local on the named volume jobs_data. One host means API and worker
+# share a disk, so an object store (S3) would add a service and a failure point for no gain.
+# Switch to S3 later only if API and workers move to different machines.
+# X-Forwarded-For is believed only from TRUSTED_PROXIES: the fixed 'edge' network below, where
+# Caddy (which overwrites the header) is the only client of the API.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: packages/backend/Dockerfile
+  image: upscale-backend:${APP_TAG:-current}
+  init: true            # tini reaps processes left by cancelled jobs
+  restart: unless-stopped
+  logging: *logging
+  environment: &backend-env
+    ENVIRONMENT: production
+    DATABASE_URL: postgresql+psycopg://${DB_USER:-upscale}:${DB_PASSWORD:?set DB_PASSWORD in .env}@db:5432/${DB_NAME:-upscale}
+    DB_AUTO_CREATE: "false"
+    REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
+    CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+    CELERY_RESULT_BACKEND_URL: redis://:${REDIS_PASSWORD}@redis:6379/2
+    JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+    SIGNED_URL_SECRET: ${SIGNED_URL_SECRET:-}
+    RATE_LIMIT_BACKEND: redis
+    TRUSTED_PROXIES: "172.30.0.0/24"
+    CORS_ORIGINS: '["https://${DOMAIN:?set DOMAIN in .env}"]'
+    FRONTEND_URL: https://${DOMAIN}
+    PUBLIC_BASE_URL: https://${DOMAIN}
+    GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+    GOOGLE_REDIRECT_URI: https://${DOMAIN}/auth/google/callback
+    UPSCALE_MODE: cpu
+    STORAGE_BACKEND: local
+    TEMP_DIR: /data/jobs
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    LOG_FORMAT: json
+    SENTRY_DSN: ${SENTRY_DSN:-}
+    ADMIN_EMAILS: ${ADMIN_EMAILS:-[]}
+    MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-2000}
+    STRIPE_API_KEY: ${STRIPE_API_KEY:-}
+    STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
+    EMAIL_FROM: ${EMAIL_FROM:-AI Media Studio <no-reply@localhost>}
+    SMTP_HOST: ${SMTP_HOST:-localhost}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_USERNAME: ${SMTP_USERNAME:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  volumes:
+    - jobs_data:/data/jobs
+  networks:
+    - backend
+
+services:
+  db:
+    image: postgres:15.10-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: ${DB_USER:-upscale}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      POSTGRES_DB: ${DB_NAME:-upscale}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-upscale} -d ${DB_NAME:-upscale}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 2g
+    networks: [backend]
+
+  redis:
+    image: redis:7.4.1-alpine
+    restart: unless-stopped
+    logging: *logging
+    # noeviction: the Celery queue must never be silently dropped under memory pressure
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --maxmemory 512mb --maxmemory-policy noeviction --appendonly yes"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 768m
+    networks: [backend]
+
+  # Applies Alembic migrations once, then exits
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: alembic upgrade head
+    mem_limit: 512m
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    command: uvicorn src.main:app --host 0.0.0.0 --port 5000 --proxy-headers --forwarded-allow-ips 172.30.0.0/24
+    mem_limit: 2g
+    # Image HEALTHCHECK (curl /health) applies
+    networks: [backend, edge]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # ONE worker, concurrency 1: CPU upscaling saturates the cores; parallel jobs only slow each other
+  worker:
+    <<: *backend
+    command: celery -A src.celery_app worker --loglevel=INFO --concurrency=1
+    mem_limit: 9g
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A src.celery_app inspect ping -d celery@$$HOSTNAME -t 10 | grep -q pong"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 40s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  beat:
+    <<: *backend
+    command: celery -A src.celery_app beat --loglevel=INFO --schedule /tmp/celerybeat-schedule
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'celery.*beat' >/dev/null"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  frontend:
+    image: upscale-frontend:${APP_TAG:-current}
+    build:
+      context: ./packages/frontend
+      args:
+        VITE_API_URL: /api/v1
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 128m
+    networks: [edge]
+    # Image HEALTHCHECK (wget /health) applies
+
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+      MAX_UPLOAD_BODY: ${MAX_UPLOAD_BODY:-10GB}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data        # certificates: keep, or Let's Encrypt rate limits bite
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:2019/config/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 256m
+    networks: [edge]
+    depends_on:
+      api:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  redis_data:
+  jobs_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  # backend: db, redis, api, worker, beat. Not internal: API/worker need outbound access
+  # (SMTP, Google/Apple sign-in keys, Stripe). Nothing here is published on the host.
+  backend:
+    driver: bridge
+  # edge: Caddy, API and frontend
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

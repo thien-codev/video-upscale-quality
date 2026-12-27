@@ -6,7 +6,7 @@ from uuid import UUID
 from typing import Literal, Optional, Any
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
-from .api_models import FileType, JobStatus, TransactionType
+from .api_models import FileType, JobStatus, TransactionType, UtcDatetime
 
 
 # ============================================================================
@@ -151,7 +151,7 @@ class UserResponse(BaseModel):
     profile_picture_url: Optional[str] = None
     is_admin: bool = False
     email_verified: bool = False
-    created_at: datetime
+    created_at: UtcDatetime
     # Wallet totals, so the app needs only one call on start (issue #30)
     subscription_credits: float = 0.0
     purchased_credits: float = 0.0
@@ -208,9 +208,9 @@ class ProcessingJobResponse(BaseModel):
     credits_consumed: float
     estimated_remaining_seconds: Optional[int]
     error_message: Optional[str]
-    created_at: datetime
-    started_at: Optional[datetime]
-    completed_at: Optional[datetime]
+    created_at: UtcDatetime
+    started_at: Optional[UtcDatetime]
+    completed_at: Optional[UtcDatetime]
     config: Optional[dict] = None  # Job configuration including output_format
 
     class Config:
@@ -221,6 +221,8 @@ class ProcessingJobResponse(BaseModel):
         data = cls.model_validate(job)
         data.output_filename = Path(job.output_file_path).name if job.output_file_path else None
         data.result_available = bool(job.output_file_path) and job.files_deleted_at is None and job.status == "completed"
+        if job.status == "completed" and job.files_deleted_at is not None:
+            data.status = "expired"  # the result was deleted after the retention period (download answers 410)
         return data
 
 
@@ -255,7 +257,7 @@ class TransactionItem(BaseModel):
                                               "or failure, consume = job finished (amount 0, the debit was the reserve), grant = welcome credits")
     amount: float = Field(description="Negative = credits taken from the wallet, positive = credits added")
     description: Optional[str] = None
-    created_at: datetime
+    created_at: UtcDatetime
 
 
 class TransactionPage(BaseModel):
@@ -282,7 +284,7 @@ class CreditTransaction(BaseModel):
     balance_before: float
     balance_after: float
     description: Optional[str]
-    created_at: datetime
+    created_at: UtcDatetime
 
     class Config:
         from_attributes = True
@@ -313,8 +315,8 @@ class SubscriptionResponse(BaseModel):
     plan_id: str
     status: str
     billing_cycle: str
-    current_period_start: datetime
-    current_period_end: datetime
+    current_period_start: UtcDatetime
+    current_period_end: UtcDatetime
 
     class Config:
         from_attributes = True

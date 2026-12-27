@@ -52,6 +52,11 @@ def test_admin_emails_setting_grants_admin(app_client, db_session, monkeypatch):
 
     headers = make_user(app_client, "ops")
     monkeypatch.setattr(get_settings(), "admin_emails", ["OPS@example.com"])
+    # S2: the address is only trusted once its owner confirmed it
+    assert app_client.get(f"{ADMIN}/stats", headers=headers).status_code == 403
+    assert app_client.get("/api/v1/auth/me", headers=headers).json()["is_admin"] is False
+    db_session.query(User).filter_by(username="ops").update({User.email_verified: True})
+    db_session.commit()
     assert app_client.get(f"{ADMIN}/stats", headers=headers).status_code == 200
     assert app_client.get("/api/v1/auth/me", headers=headers).json()["is_admin"] is True
 

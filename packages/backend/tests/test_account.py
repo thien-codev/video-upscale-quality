@@ -127,3 +127,12 @@ def test_register_sends_verification_and_link_verifies_once(app_client, db_sessi
 
     r = app_client.post(f"{AUTH}/email/verify/resend", headers=headers)
     assert r.status_code == 202 and "already" in r.json()["message"]
+
+
+def test_verifying_email_keeps_the_owners_password_and_session(app_client, db_session):
+    """Verifying must not log out or lock out a normal user who registered with their own email."""
+    headers = make_user(app_client, "dave")
+    token = token_from(mailer.outbox[-1], "verify_token")
+    assert app_client.post(f"{AUTH}/email/verify", json={"token": token}).status_code == 200
+    assert app_client.get(f"{AUTH}/me", headers=headers).status_code == 200
+    assert login(app_client, "Secret123", "dave").status_code == 200

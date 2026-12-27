@@ -27,6 +27,13 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,  # Process one task at a time
     worker_max_tasks_per_child=1000,
     result_expires=3600,  # Expire results after 1 hour
+    # Acknowledge after the task ends, and put it back if the worker process dies mid-job
+    # (OOM kill, deploy). run_job lets a redelivered job start again; the reaper fails the rest.
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
+    # Redis redelivers unacknowledged tasks after this; keep it above the hard time limit so a
+    # job that is still running is never started a second time.
+    broker_transport_options={"visibility_timeout": max(7200, settings.job_timeout_seconds * 2)},
 )
 
 

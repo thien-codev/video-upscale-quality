@@ -86,6 +86,8 @@ class LocalImageUpscaler(ImageUpscaleProvider):
             "--denoise-strength", str(config.denoise_strength),
             "--sharpening", str(config.sharpening),
         ]
+        if config.target_size:
+            cmd.extend(["--size", f"{config.target_size[0]}x{config.target_size[1]}"])
         output_fmt = config.output_format or output_path.suffix.lstrip('.')
         if output_fmt:
             cmd.extend(["--output-format", output_fmt])
@@ -165,6 +167,9 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
         input_path = Path(input_path)
         targets = {2: output_1080p, 3: output_2k, 4: output_4k}
         target = Path(targets[scale]) if targets.get(scale) else None
+        if target is None and config.target_size:  # exact size requested: any output slot will do
+            target = next((Path(p) for p in targets.values() if p), None)
+        size_arg = f"{config.target_size[0]}x{config.target_size[1]}" if config.target_size else None
         empty = {'output_1080p': None, 'output_2k': None, 'output_4k': None}
 
         if not input_path.exists():
@@ -180,6 +185,10 @@ class LocalVideoUpscaler(VideoUpscaleProvider):
         cmd = [sys.executable, str(self.script_path), str(input_path)]
         if self.use_cpu:
             cmd.extend(["--scale", str(scale), "-o", str(target)])
+            if size_arg:
+                cmd.extend(["--size", size_arg])
+        elif size_arg:
+            cmd.extend(["-o", str(target), "--target-size", size_arg])
         elif scale == 2:
             cmd.extend(["-o", str(target), "--no-4k"])
         elif scale == 4:

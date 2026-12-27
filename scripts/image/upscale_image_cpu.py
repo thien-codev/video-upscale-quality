@@ -20,7 +20,7 @@ def print_progress(msg: str) -> None:
 
 def upscale_image_cpu(input_path: Path, output_path: Path, scale: int = 4, tile: int = 256,
                       denoise_strength: float = 0.5, sharpening: float = 0.0,
-                      output_format: str = None) -> None:
+                      output_format: str = None, size: tuple[int, int] | None = None) -> None:
     """Upscale an image with Lanczos resampling, then optional denoise and sharpening.
 
     denoise_strength follows the GPU script: 1.0 keeps the image as is, 0.0 is the
@@ -37,7 +37,8 @@ def upscale_image_cpu(input_path: Path, output_path: Path, scale: int = 4, tile:
         img = img.convert("RGB")
     print_progress("PROGRESS: 10")
 
-    target = (img.size[0] * scale, img.size[1] * scale)
+    # --size is the exact output computed by the backend (source x scale, capped at 4K)
+    target = size or (img.size[0] * scale, img.size[1] * scale)
     upscaled = img.resize(target, Image.LANCZOS)
     print_progress("PROGRESS: 70")
 
@@ -71,6 +72,16 @@ def upscale_image_cpu(input_path: Path, output_path: Path, scale: int = 4, tile:
     print(f"Saved to: {output_path}")
 
 
+def parse_size(text: str) -> tuple[int, int]:
+    try:
+        w, h = (int(v) for v in text.lower().split("x"))
+    except ValueError:
+        raise SystemExit(f"--size must look like 3840x2160, got {text!r}")
+    if w < 1 or h < 1:
+        raise SystemExit("--size must be positive")
+    return w, h
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Upscale image on CPU (Lanczos)",
@@ -85,6 +96,7 @@ def main() -> int:
                         help="Denoise strength: 1.0 keeps detail, 0.0 is the strongest denoise")
     parser.add_argument("--sharpening", type=float, default=0.0, help="Sharpening amount (0-100)")
     parser.add_argument("--output-format", type=str, default=None, help="Output format (jpg, png, webp)")
+    parser.add_argument("--size", type=str, default=None, help="Exact output size WxH (overrides --scale)")
     args = parser.parse_args()
 
     if not args.input.is_file():
@@ -93,7 +105,7 @@ def main() -> int:
     output_path = args.output or args.input.with_stem(f"{args.input.stem}_{args.scale}x_cpu")
     upscale_image_cpu(args.input, output_path, scale=args.scale, tile=args.tile,
                       denoise_strength=args.denoise, sharpening=args.sharpening,
-                      output_format=args.output_format)
+                      output_format=args.output_format, size=parse_size(args.size) if args.size else None)
     return 0
 
 

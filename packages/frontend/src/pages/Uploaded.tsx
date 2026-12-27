@@ -4,6 +4,8 @@ import { Header, Button, Thumbnail } from '../components';
 import { theme } from '../theme';
 import { jobsAPI } from '../services/api';
 import toast from 'react-hot-toast';
+import { Estimate, hasOutputSize, capMessage } from '../outputSize';
+import { readMediaSize } from '../mediaSize';
 
 interface UploadedFileData {
   file: File;
@@ -31,6 +33,8 @@ interface UploadedProps {
   notice?: string | null;
   onDismissNotice?: () => void;
   user?: { username: string; email: string } | null;
+  // true while the job is being created: Export is disabled so a double click cannot create two jobs
+  isSubmitting?: boolean;
 }
 
 export const Uploaded: React.FC<UploadedProps> = ({
@@ -47,59 +51,87 @@ export const Uploaded: React.FC<UploadedProps> = ({
   notice,
   onDismissNotice,
   user,
+  isSubmitting = false,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [creditsBalance, setCreditsBalance] = useState<number>(0);
-  const [estimatedCredits, setEstimatedCredits] = useState<number>(0);
-  const [, setIsLoadingCredits] = useState(false);
+  // null = not known yet (loading or failed): never shown as "0 credits"
+  const [creditsBalance, setCreditsBalance] = useState<number | null>(null);
+  const [walletError, setWalletError] = useState(false);
+  const [estimatedCredits, setEstimatedCredits] = useState<number | null>(null);
+  const [estimate, setEstimate] = useState<Estimate | null>(null);
+  const [sourceSize, setSourceSize] = useState<{ w: number; h: number } | null>(null);
+
+  const fetchCredits = React.useCallback(async () => {
+    setWalletError(false);
+    try {
+      const data = await jobsAPI.getCreditsWallet();
+      setCreditsBalance(data.total_credits);
+    } catch (error) {
+      console.error('Failed to fetch credits:', error);
+      setWalletError(true);
+    }
+  }, []);
 
   // Fetch user's credit balance
   useEffect(() => {
     if (!isAuthenticated) return;
-
-    const fetchCredits = async () => {
-      try {
-        setIsLoadingCredits(true);
-        const data = await jobsAPI.getCreditsWallet();
-        setCreditsBalance(data.total_credits);
-      } catch (error) {
-        console.error('Failed to fetch credits:', error);
-      } finally {
-        setIsLoadingCredits(false);
-      }
-    };
-
     fetchCredits();
-  }, [isAuthenticated]);
+  }, [isAuthenticated, fetchCredits]);
 
-  // Estimate credits whenever settings change
+  // Pixel size of the selected file (sent with the estimate so the server can report the real output size)
+  const selectedUrl = uploadedFiles[selectedFileIndex]?.url;
+  const selectedType = uploadedFiles[selectedFileIndex]?.mediaType;
+  useEffect(() => {
+    setSourceSize(null);
+    if (!selectedUrl || !selectedType) return;
+    let cancelled = false;
+    readMediaSize(selectedUrl, selectedType).then((size) => {
+      if (!cancelled) setSourceSize(size);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedUrl, selectedType]);
+
+  // Estimate credits for every file whenever settings change; ignore answers that arrive late
   useEffect(() => {
     if (!uploadedFiles || uploadedFiles.length === 0) return;
+    if (!uploadedFiles[selectedFileIndex]) return;
+    let cancelled = false;
+    setEstimatedCredits(null);
+    setEstimate(null);
 
-    const selectedFile = uploadedFiles[selectedFileIndex];
-    if (!selectedFile) return;
+    const estimateOne = (f: UploadedFileData, source: { w: number; h: number } | null) =>
+      jobsAPI.estimateCredits(
+        f.file.size / (1024 * 1024),
+        parseInt(settings.scale) || 4,
+        f.mediaType === 'Video' ? 'video' : 'image',
+        settings.denoise,
+        settings.sharpening,
+        FACE_ENHANCE_AVAILABLE && settings.faceEnhance,
+        source
+      );
 
-    const estimateCredits = async () => {
+    const timer = setTimeout(async () => {
       try {
-        const fileSizeMB = selectedFile.file.size / (1024 * 1024);
-        const scaleNum = parseInt(settings.scale) || 4;
-
-        const data = await jobsAPI.estimateCredits(
-          fileSizeMB,
-          scaleNum,
-          selectedFile.mediaType === 'Video' ? 'video' : 'image',
-          settings.denoise,
-          settings.sharpening,
-          FACE_ENHANCE_AVAILABLE && settings.faceEnhance
+        const results = await Promise.all(
+          uploadedFiles.map((f, i) => estimateOne(f, i === selectedFileIndex ? sourceSize : null))
         );
-        setEstimatedCredits(data.credits_required);
+        if (cancelled) return;
+        setEstimatedCredits(results.reduce((sum, r) => sum + (Number(r.credits_required) || 0), 0));
+        setEstimate(results[selectedFileIndex] ?? null);
       } catch (error) {
-        console.error('Failed to estimate credits:', error);
+        if (!cancelled) console.error('Failed to estimate credits:', error);
       }
+    }, 150);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
     };
+  }, [uploadedFiles, selectedFileIndex, settings, sourceSize]);
 
-    estimateCredits();
-  }, [uploadedFiles, selectedFileIndex, settings]);
+  const insufficient = isAuthenticated && creditsBalance !== null && estimatedCredits !== null && estimatedCredits > creditsBalance;
+  const cap = capMessage(estimate, settings.scale, sourceSize);
 
   if (!uploadedFiles || uploadedFiles.length === 0) {
     return (
@@ -128,13 +160,12 @@ export const Uploaded: React.FC<UploadedProps> = ({
   const previewUrl = selectedFile.url;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
+    <div className="uploaded-root" style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
       <style>{`
         input[type="range"] {
           width: 100%;
           height: 6px;
           border-radius: 3px;
-          outline: none;
           accent-color: #5980a6;
         }
 
@@ -147,7 +178,9 @@ export const Uploaded: React.FC<UploadedProps> = ({
           .uploaded-right-sidebar { padding: 16px 12px !important; }
         }
         @media (max-width: 768px) {
-          .uploaded-layout { grid-template-columns: 1fr !important; }
+          .uploaded-root { height: auto !important; min-height: 100vh; }
+          .uploaded-layout { grid-template-columns: 1fr !important; min-height: auto !important; flex: none !important; }
+          .uploaded-export { position: sticky; bottom: 0; background: white; padding: 12px 0; z-index: 5; border-top: 1px solid #e5e7eb; }
           .uploaded-left-sidebar {
             border-right: none !important;
             border-bottom: 1px solid #e5e7eb !important;
@@ -164,8 +197,8 @@ export const Uploaded: React.FC<UploadedProps> = ({
             border-top: 1px solid #e5e7eb !important;
             padding: 16px 12px !important;
             order: 3;
-            max-height: 300px;
-            overflow-y: auto;
+            max-height: none !important;
+            overflow: visible !important;
           }
           .uploaded-buttons-group { flex-direction: column !important; }
           .uploaded-buttons-group button, .uploaded-buttons-group label { width: 100%; }
@@ -178,7 +211,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
           }
           .uploaded-right-sidebar {
             padding: 12px 8px !important;
-            max-height: 250px;
+            max-height: none !important;
           }
         }
       `}</style>
@@ -196,7 +229,16 @@ export const Uploaded: React.FC<UploadedProps> = ({
             {uploadedFiles.map((fileData, index) => (
               <div
                 key={index}
+                role="button"
+                tabIndex={0}
+                aria-pressed={selectedFileIndex === index}
                 onClick={() => onSelectFile(index)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectFile(index);
+                  }
+                }}
                 style={{
                   border: `1px solid ${selectedFileIndex === index ? theme.colors.primary : theme.colors.border}`,
                   padding: theme.spacing.md,
@@ -297,7 +339,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
 
           <div style={{ display: 'flex', alignItems: 'center', gap: theme.spacing.md, padding: `${theme.spacing.md} ${theme.spacing.lg}`, borderTop: `1px solid ${theme.colors.border}`, flexWrap: 'wrap', justifyContent: 'space-between', minHeight: '48px' }}>
             <div style={{ fontSize: '14px', color: theme.colors.textLight, minWidth: 'auto' }}>
-              <strong style={{ color: theme.colors.text, fontWeight: 600 }}>Ready</strong> · 1 file
+              <strong style={{ color: theme.colors.text, fontWeight: 600 }}>Ready</strong> · {uploadedFiles.length} {uploadedFiles.length === 1 ? 'file' : 'files'}
             </div>
           </div>
         </section>
@@ -323,6 +365,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
               {(selectedFile.mediaType === 'Video' ? ['2x', '3x', '4x'] : ['2x', '4x', '8x']).map((scale) => (
                 <button
                   key={scale}
+                  aria-pressed={settings.scale === scale}
                   onClick={() => onSettingsChange({ scale })}
                   style={{
                     flex: 1,
@@ -340,6 +383,16 @@ export const Uploaded: React.FC<UploadedProps> = ({
                 </button>
               ))}
             </div>
+            {hasOutputSize(estimate) && (
+              <div data-testid="output-size" style={{ marginTop: theme.spacing.sm, fontFamily: theme.fonts.mono, fontSize: '12px', color: theme.colors.textMuted }}>
+                Output: {estimate!.output_width}×{estimate!.output_height}
+              </div>
+            )}
+            {cap && (
+              <div role="note" data-testid="cap-message" style={{ marginTop: theme.spacing.sm, fontSize: '12px', color: '#856404', background: '#fff3cd', padding: `${theme.spacing.sm} ${theme.spacing.md}`, borderRadius: theme.borderRadius }}>
+                {cap}
+              </div>
+            )}
           </div>
 
           {/* Denoising */}
@@ -352,6 +405,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
             </div>
             <input
               type="range"
+              aria-label="Denoising"
               min="0"
               max="100"
               value={settings.denoise}
@@ -370,6 +424,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
             </div>
             <input
               type="range"
+              aria-label="Sharpening"
               min="0"
               max="100"
               value={settings.sharpening}
@@ -414,6 +469,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
               {(selectedFile.mediaType === 'Video' ? ['MP4', 'WebM', 'MOV'] : ['PNG', 'JPG', 'WEBP']).map((format) => (
                 <button
                   key={format}
+                  aria-pressed={settings.format === format}
                   onClick={() => onSettingsChange({ format })}
                   style={{
                     flex: 1,
@@ -451,7 +507,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
                 color: theme.colors.textMuted,
               }}
             >
-              <span style={{ fontWeight: 600 }}>This job will cost:</span>
+              <span style={{ fontWeight: 600 }}>{uploadedFiles.length > 1 ? `These ${uploadedFiles.length} jobs will cost:` : 'This job will cost:'}</span>
               <span
                 style={{
                   fontWeight: 600,
@@ -459,7 +515,7 @@ export const Uploaded: React.FC<UploadedProps> = ({
                   color: theme.colors.primary,
                 }}
               >
-                {estimatedCredits} credits
+                {estimatedCredits === null ? '…' : `${estimatedCredits} credits`}
               </span>
             </div>
 
@@ -477,16 +533,29 @@ export const Uploaded: React.FC<UploadedProps> = ({
                 <span
                   style={{
                     fontWeight: 600,
-                    color: creditsBalance >= estimatedCredits ? theme.colors.primary : theme.colors.error,
+                    color: insufficient ? theme.colors.error : theme.colors.primary,
                   }}
                 >
-                  {creditsBalance.toFixed(1)} credits
+                  {creditsBalance === null ? (
+                    walletError ? (
+                      <>
+                        Could not load balance.{' '}
+                        <button type="button" data-testid="wallet-retry" onClick={fetchCredits} style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' }}>
+                          Retry
+                        </button>
+                      </>
+                    ) : (
+                      '…'
+                    )
+                  ) : (
+                    `${creditsBalance.toFixed(1)} credits`
+                  )}
                 </span>
               </div>
             )}
 
             {/* Warning if insufficient credits (only show if logged in) */}
-            {isAuthenticated && estimatedCredits > creditsBalance && (
+            {insufficient && (
               <div
                 style={{
                   backgroundColor: '#fff3cd',
@@ -523,15 +592,18 @@ export const Uploaded: React.FC<UploadedProps> = ({
             >
               <span style={{ flex: 1 }}>
                 {notice}{' '}
-                <a onClick={() => onNavigate('pricing')} style={{ cursor: 'pointer', textDecoration: 'underline' }}>See plans</a>
+                <button type="button" onClick={() => onNavigate('pricing')} style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', cursor: 'pointer', textDecoration: 'underline', font: 'inherit' }}>See plans</button>
               </span>
               <button onClick={onDismissNotice} aria-label="Dismiss" style={{ background: 'transparent', border: 0, cursor: 'pointer', color: 'inherit' }}>×</button>
             </div>
           )}
 
           {/* Export Button - Prominent CTA */}
+          <div className="uploaded-export">
           <button
+            data-testid="export-button"
             onClick={() => {
+              if (isSubmitting) return;
               const scaleNum = parseInt(settings.scale) || 4;
 
               // Require login for 4x (2K) and 8x (8K) scales
@@ -543,33 +615,35 @@ export const Uploaded: React.FC<UploadedProps> = ({
                 return;
               }
 
-              // Check credits if logged in
-              if (isAuthenticated && estimatedCredits > creditsBalance) {
+              // The server enforces credits; only block when we know the balance is too low
+              if (insufficient) {
                 toast.error('Insufficient credits for this operation');
                 return;
               }
 
               onEnhance();
             }}
-            disabled={isAuthenticated && estimatedCredits > creditsBalance}
+            disabled={insufficient || isSubmitting}
+            aria-busy={isSubmitting}
             style={{
               width: '100%',
               padding: `${theme.spacing.lg} ${theme.spacing.md}`,
               fontSize: '16px',
               fontWeight: 600,
               minHeight: '48px',
-              background: isAuthenticated && estimatedCredits > creditsBalance ? theme.colors.disabled : theme.colors.primary,
+              background: insufficient || isSubmitting ? theme.colors.disabled : theme.colors.primary,
               color: '#f2f2f3',
               border: 'none',
               borderRadius: theme.borderRadius,
-              cursor: isAuthenticated && estimatedCredits > creditsBalance ? 'not-allowed' : 'pointer',
+              cursor: insufficient || isSubmitting ? 'not-allowed' : 'pointer',
               transition: 'all 0.3s ease',
               flexShrink: 0,
-              opacity: isAuthenticated && estimatedCredits > creditsBalance ? 0.6 : 1,
+              opacity: insufficient || isSubmitting ? 0.6 : 1,
             }}
           >
-            {uploadedFiles.length > 1 ? `Export all (${uploadedFiles.length} files)` : 'Export'}
+            {isSubmitting ? 'Uploading…' : uploadedFiles.length > 1 ? `Export all (${uploadedFiles.length} files)` : 'Export'}
           </button>
+          </div>
         </aside>
       </div>
     </div>

@@ -447,6 +447,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--no-4k", action="store_true", help="skip the 4K delivery file")
     parser.add_argument(
+        "--target-size", default=None,
+        help="exact output size WxH (the backend computes source x scale, capped at 4K); written to -o",
+    )
+    parser.add_argument(
         "--only-4k", action="store_true",
         help="skip AI upscaling and only Lanczos-scale INPUT (e.g. an existing 1080p master) to 4K",
     )
@@ -528,7 +532,15 @@ def main(argv: list[str] | None = None) -> int:
              f" (target {args.bitrate})" if encoder_name == "hevc_videotoolbox" else "")
 
     # Select output resolution based on source orientation and args.
-    if args.output_4k:
+    if args.target_size:
+        try:
+            output_size = tuple(int(v) for v in args.target_size.lower().split("x"))
+            assert len(output_size) == 2 and all(v >= 2 and v % 2 == 0 for v in output_size)
+        except (ValueError, AssertionError):
+            raise SystemExit(f"--target-size must be WxH with even numbers, got {args.target_size!r}")
+        orientation = "portrait" if output_size[1] > output_size[0] else "landscape"
+        dst = args.output or args.output_4k or src.with_name(f"{src.stem}_upscaled.mp4")
+    elif args.output_4k:
         # If --output-4k is specified, create 4K output (3840x2160)
         if info.height > info.width:
             output_size = (2160, 3840)  # Portrait 4K

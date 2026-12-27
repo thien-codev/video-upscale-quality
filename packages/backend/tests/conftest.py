@@ -89,3 +89,26 @@ def png_bytes(size=(32, 24), color=(200, 30, 30)):
     buf = io.BytesIO()
     Image.new("RGB", size, color).save(buf, format="PNG")
     return buf.getvalue()
+
+
+_MP4_CACHE: dict = {}
+
+
+def mp4_bytes(width=64, height=48, seconds=1, audio=False, ext="mp4"):
+    """A real, tiny video made with ffmpeg (cached): uploads are probed with ffprobe now."""
+    import subprocess
+
+    key = (width, height, seconds, audio, ext)
+    if key not in _MP4_CACHE:
+        d = tempfile.mkdtemp(prefix="upscale-test-clip-")
+        out = f"{d}/clip.{ext}"
+        cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size={width}x{height}:rate=10:duration={seconds}"]
+        if audio:
+            cmd += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}", "-c:a", "aac"]
+        if width % 2 or height % 2:  # H.264 cannot hold odd sizes; FFV1 can
+            cmd += ["-c:v", "ffv1"]
+        cmd += ["-pix_fmt", "yuv420p", out]
+        subprocess.run(cmd, check=True, capture_output=True)
+        with open(out, "rb") as f:
+            _MP4_CACHE[key] = f.read()
+    return _MP4_CACHE[key]

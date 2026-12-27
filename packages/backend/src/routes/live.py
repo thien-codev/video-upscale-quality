@@ -7,6 +7,8 @@ import json
 import logging
 import time
 from datetime import datetime
+
+from ..api_models import UtcDatetime
 from typing import Literal, Optional
 from uuid import UUID
 
@@ -44,8 +46,8 @@ class DeviceResponse(BaseModel):
     id: UUID
     platform: str
     app_version: Optional[str] = None
-    created_at: datetime
-    last_seen_at: datetime
+    created_at: UtcDatetime
+    last_seen_at: UtcDatetime
 
     class Config:
         from_attributes = True

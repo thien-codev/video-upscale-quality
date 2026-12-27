@@ -130,9 +130,22 @@ def test_google_unverified_email_cannot_take_over_an_account(app_client):
 def test_google_verified_email_links_to_the_existing_account(app_client, db_session):
     from .conftest import make_user
     make_user(app_client, "gina", email="gina@gmail.com")
+    db_session.query(User).update({User.email_verified: True})  # the owner confirmed this email
+    db_session.commit()
     assert post_google(app_client, google()).status_code == 200
     user = db_session.query(User).one()
     assert user.google_sub == "sub-1" and user.password_hash  # linked, password kept
+
+
+def test_google_takes_over_an_account_whose_email_was_never_confirmed(app_client, db_session):
+    """A password account with an unconfirmed email may belong to a squatter: the verified
+    Google owner gets the account and the squatter's password is dropped."""
+    from .conftest import make_user
+    make_user(app_client, "gina", email="gina@gmail.com")
+    assert post_google(app_client, google()).status_code == 200
+    db_session.expire_all()
+    user = db_session.query(User).one()
+    assert user.google_sub == "sub-1" and user.password_hash is None
 
 
 def test_google_nonce_is_checked_when_sent(app_client):
@@ -174,6 +187,8 @@ def test_apple_private_relay_email_is_stored_and_linked(app_client, db_session):
 def test_apple_links_to_an_account_with_the_same_verified_email(app_client, db_session):
     from .conftest import make_user
     make_user(app_client, "ada", email="ada@example.com")
+    db_session.query(User).update({User.email_verified: True})  # the owner confirmed this email
+    db_session.commit()
     r = post_apple(app_client, apple(sub="apple-002", email="ada@example.com", email_verified=True))
     assert r.status_code == 200
     user = db_session.query(User).one()

@@ -5,16 +5,33 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from datetime import datetime, timezone
+from typing import Annotated
+
+from pydantic import BaseModel, Field, PlainSerializer, WithJsonSchema
 
 # Every value the code can write. "queued" is accepted by the worker and counted as active, but the
 # API never sets it today (jobs go pending -> processing), so clients should treat it like "pending".
-JobStatus = Literal["pending", "queued", "processing", "completed", "failed", "cancelled"]
+# "expired" is what the API shows for a completed job whose result was deleted after the retention period.
+JobStatus = Literal["pending", "queued", "processing", "completed", "failed", "cancelled", "expired"]
 JOB_STATUSES: tuple = JobStatus.__args__
 ACTIVE_JOB_STATUSES = ("pending", "queued", "processing")
-TERMINAL_JOB_STATUSES = ("completed", "failed", "cancelled")
+TERMINAL_JOB_STATUSES = ("completed", "failed", "cancelled", "expired")
 
 FileType = Literal["image", "video"]
+
+
+def utc_z(value: Optional[datetime]) -> Optional[str]:
+    """ISO 8601 in UTC with a trailing Z. The database stores naive UTC, so a naive value is UTC."""
+    if value is None:
+        return None
+    value = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    return value.isoformat().replace("+00:00", "Z")
+
+
+# A datetime that always reaches clients as "2026-12-27T08:44:00.836167Z" (browsers read no-zone text as local time)
+UtcDatetime = Annotated[datetime, PlainSerializer(utc_z, return_type=str, when_used="json"),
+                        WithJsonSchema({"type": "string", "format": "date-time"})]
 
 # Values written to credit_transactions.transaction_type
 TransactionType = Literal["grant", "reserve", "consume", "refund", "purchase", "purchase_refund",
@@ -36,6 +53,8 @@ class HealthResponse(BaseModel):
 
 
 class SupportedScaleOption(BaseModel):
+    output_width: Optional[int] = Field(None, description="Example result width for the example source below", examples=[3840])
+    output_height: Optional[int] = Field(None, examples=[2160])
     scale: int = Field(description="Upscale factor, e.g. 4 for 4x", examples=[4])
     label: str = Field(description="Name of the output quality", examples=["4K"])
     resolution: str = Field(description="Output size for a 960x540 (video) / 640x360 (image) source, WxH",
@@ -61,6 +80,13 @@ class CreditBreakdownItem(BaseModel):
 class CreditEstimateResponse(BaseModel):
     credits_required: float = Field(examples=[23.5])
     breakdown: list[CreditBreakdownItem]
+    # Real output size. Set when the request carries source_width and source_height; null otherwise.
+    output_width: Optional[int] = Field(None, description="Result width in pixels: source x scale, capped at 4K", examples=[3840])
+    output_height: Optional[int] = Field(None, examples=[2160])
+    effective_scale: Optional[float] = Field(None, description="output width / source width; lower than the "
+                                             "requested scale when the 4K cap applies", examples=[4.0])
+    output_label: Optional[str] = Field(None, description="hd, 1080p, 2k or 4k: the smallest standard size that holds the result",
+                                        examples=["4k"])
 
 
 class WalletResponse(BaseModel):

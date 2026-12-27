@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Header, Button } from '../components';
 import { theme } from '../theme';
 import { Job, jobsAPI } from '../services/api';
+import { downloadFilename } from '../download';
 
 interface HistoryProps {
   onNavigate: (page: string) => void;
@@ -67,15 +68,15 @@ export const History: React.FC<HistoryProps> = ({ onNavigate, onOpenJob, isAuthe
   const download = async (job: Job) => {
     setBusyId(job.id);
     try {
-      const blob = await jobsAPI.downloadJob(job.id);
+      const { blob, contentDisposition } = await jobsAPI.downloadJobFile(job.id);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = job.output_filename || job.input_filename || 'result';
+      a.download = downloadFilename(contentDisposition, job);
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Download failed');
     } finally {
@@ -123,7 +124,16 @@ export const History: React.FC<HistoryProps> = ({ onNavigate, onOpenJob, isAuthe
     body = (
       <>
         {error && <div role="alert" style={{ color: theme.colors.error, marginBottom: theme.spacing.md }}>{error}</div>}
-        <table data-testid="history-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <style>{`
+          @media (max-width: 640px) {
+            .history-table, .history-table tbody { display: block; width: 100%; }
+            .history-table thead { display: none; }
+            .history-table tr { display: block; border: 1px solid ${theme.colors.border}; border-radius: 4px; margin-bottom: 12px; padding: 4px 0; }
+            .history-table td { display: block; border-bottom: none !important; max-width: none !important; min-width: 0 !important; padding: 6px 12px !important; }
+            .history-main { padding: 24px 12px !important; }
+          }
+        `}</style>
+        <table className="history-table" data-testid="history-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
             <tr>{['File', 'Type', 'Status', 'Progress', 'Created', ''].map((h) => <th key={h} style={head}>{h}</th>)}</tr>
           </thead>
@@ -133,7 +143,7 @@ export const History: React.FC<HistoryProps> = ({ onNavigate, onOpenJob, isAuthe
               const active = ACTIVE.includes(job.status);
               return (
                 <tr key={job.id} data-testid="history-row">
-                  <td style={{ ...cell, maxWidth: 280, wordBreak: 'break-all' }}>{job.input_filename}</td>
+                  <td style={{ ...cell, maxWidth: 280, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>{job.input_filename}</td>
                   <td style={cell}>{job.input_file_type}</td>
                   <td style={cell}>
                     <span style={{ background: st.bg, color: st.fg, padding: '2px 8px', borderRadius: 10, fontSize: 12, fontWeight: 600 }}>{job.status}</span>
@@ -173,7 +183,7 @@ export const History: React.FC<HistoryProps> = ({ onNavigate, onOpenJob, isAuthe
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', backgroundColor: 'white' }}>
       <Header currentPage="History" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
-      <main style={{ maxWidth: '1120px', width: '100%', margin: '0 auto', padding: `48px ${theme.spacing.xxl}`, boxSizing: 'border-box' }}>
+      <main className="history-main" style={{ maxWidth: '1120px', width: '100%', margin: '0 auto', padding: `48px ${theme.spacing.xxl}`, boxSizing: 'border-box' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: theme.spacing.xl }}>
           <h2 style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '40px' }}>History</h2>
           {isAuthenticated && jobs && <Button size="sm" variant="secondary" onClick={load}>Refresh</Button>}

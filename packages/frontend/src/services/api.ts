@@ -1,5 +1,7 @@
 import toast from 'react-hot-toast';
 import { FACE_ENHANCE_AVAILABLE } from '../features';
+import { MISSING_JOB_MESSAGE } from '../routing';
+import type { Estimate } from '../outputSize';
 
 // The API base URL comes from one env var, VITE_API_URL, set at build time
 // (e.g. https://api.example.com/api/v1). Without it, `vite dev` talks to the local
@@ -107,6 +109,8 @@ export const setTokenExpiredHandler = (handler: () => void) => {
 };
 
 const handleTokenExpired = () => {
+  // Already signed out (e.g. a poll that was in flight when the user clicked Sign out): stay quiet
+  if (!localStorage.getItem('token')) return;
   localStorage.removeItem('token');
   localStorage.removeItem(REFRESH_TOKEN_KEY);
   toast.error('Your session has expired. Please sign in again.', {
@@ -169,11 +173,22 @@ export const GOOGLE_LOGIN_URL = `${BACKEND_URL}/auth/google/login`;
 // Error that remembers the HTTP status, so the UI can tell plan/login limits from real failures
 export class HttpError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
+
+const errorCode = async (response: Response): Promise<string | undefined> => {
+  try {
+    const body = await response.clone().json();
+    return body?.error?.code ?? body?.detail?.error?.code ?? body?.detail?.code;
+  } catch {
+    return undefined;
+  }
+};
 
 // Turn a FastAPI error body into a readable message
 const errorMessage = async (response: Response, fallback: string): Promise<string> => {
@@ -222,7 +237,10 @@ export const authAPI = {
       headers: getHeaders(false),
       body: JSON.stringify({ username, email, password }),
     });
-    if (!response.ok) throw new Error(await errorMessage(response, 'Registration failed'));
+    if (!response.ok) {
+      const code = await errorCode(response); // read before errorMessage consumes the body
+      throw new HttpError(await errorMessage(response, 'Registration failed'), response.status, code);
+    }
     const session: LoginResponse = await response.json();
     storeSession(session);
     return session;
@@ -299,6 +317,7 @@ export const authAPI = {
     const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
     localStorage.removeItem('token');
     localStorage.removeItem(REFRESH_TOKEN_KEY);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(GUEST_TOKENS_KEY);
     if (!refreshToken) return;
     try {
       await fetch(`${API_URL}/auth/logout`, {
@@ -314,10 +333,9 @@ export const authAPI = {
 
 // Jobs API
 export const jobsAPI = {
-  createJob: async (file: File, scale: string = '4x', denoise: number = 40, sharpening: number = 30, faceEnhance: boolean = false, format: string = 'PNG'): Promise<CreateJobResponse> => {
+  createJob: async (file: File, scale: string = '4x', denoise: number = 40, sharpening: number = 30, faceEnhance: boolean = false, format: string = 'PNG', idempotencyKey?: string): Promise<CreateJobResponse> => {
     const formData = new FormData();
     const scaleValue = scale.replace('x', '');
-    console.log(`🔍 DEBUG: createJob - scale input='${scale}', after replace='${scaleValue}'`);
     formData.append('file', file);
     formData.append('scale', scaleValue);
     formData.append('denoise', denoise.toString());
@@ -331,6 +349,7 @@ export const jobsAPI = {
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
 
     const response = await authedFetch(`${API_URL}/jobs`, {
       method: 'POST',
@@ -350,7 +369,7 @@ export const jobsAPI = {
   },
 
   // Several files with the same settings; the server creates one job per file
-  createBatch: async (files: File[], scale: string = '4x', denoise: number = 40, sharpening: number = 30, faceEnhance: boolean = false, format: string = 'PNG'): Promise<{ count: number; jobs: CreateJobResponse[] }> => {
+  createBatch: async (files: File[], scale: string = '4x', denoise: number = 40, sharpening: number = 30, faceEnhance: boolean = false, format: string = 'PNG', idempotencyKey?: string): Promise<{ count: number; jobs: CreateJobResponse[] }> => {
     const formData = new FormData();
     files.forEach((f) => formData.append('files', f));
     formData.append('scale', scale.replace('x', ''));
@@ -360,14 +379,16 @@ export const jobsAPI = {
     formData.append('output_format', format.toLowerCase());
 
     const token = getToken();
+    const batchHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    if (idempotencyKey) batchHeaders['Idempotency-Key'] = idempotencyKey;
     const response = await authedFetch(`${API_URL}/jobs/batch`, {
       method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: batchHeaders,
       body: formData,
     });
-    if (response.status === 401 && !token) throw new Error(await errorMessage(response, 'Please sign in'));
+    if (response.status === 401 && !token) throw new HttpError(await errorMessage(response, 'Please sign in'), 401);
     await handleResponse(response);
-    if (!response.ok) throw new Error(await errorMessage(response, 'Failed to create jobs'));
+    if (!response.ok) throw new HttpError(await errorMessage(response, 'Failed to create jobs'), response.status);
     const batch = await response.clone().json();
     for (const j of batch.jobs || []) rememberGuestToken(j.id, j.access_token);
     return batch;
@@ -377,8 +398,10 @@ export const jobsAPI = {
     const response = await authedFetch(`${API_URL}/jobs/${jobId}`, {
       headers: jobHeaders(jobId),
     });
+    if (response.status === 401 && !getToken()) throw new HttpError('Sign in to see this job', 401);
     await handleResponse(response);
-    if (!response.ok) throw new Error('Failed to get job');
+    if (response.status === 404) throw new HttpError(MISSING_JOB_MESSAGE, 404);
+    if (!response.ok) throw new HttpError('Failed to get job', response.status);
     return response.json();
   },
 
@@ -411,35 +434,18 @@ export const jobsAPI = {
     if (!response.ok) throw new Error('Failed to delete job');
   },
 
-  downloadJob: async (jobId: string) => {
+  // The file plus the name the server gave it (Content-Disposition), if the header is readable
+  downloadJobFile: async (jobId: string): Promise<{ blob: Blob; contentDisposition: string | null }> => {
     const response = await authedFetch(`${API_URL}/jobs/${jobId}/download`, {
       headers: jobHeaders(jobId),
     });
     await handleResponse(response);
-    if (!response.ok) throw new Error('Failed to download job');
-    return response.blob();
+    if (response.status === 404) throw new HttpError(MISSING_JOB_MESSAGE, 404);
+    if (!response.ok) throw new HttpError('Failed to download job', response.status);
+    return { blob: await response.blob(), contentDisposition: response.headers.get('Content-Disposition') };
   },
 
-  // Poll for job status
-  pollJobStatus: async (jobId: string, intervalMs = 2000): Promise<Job> => {
-    return new Promise((resolve, reject) => {
-      const checkStatus = async () => {
-        try {
-          const job = await jobsAPI.getJob(jobId);
-          console.log(`Job status: ${job.status}`);
-          if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
-            console.log('Job finished:', job);
-            resolve(job);
-          } else {
-            setTimeout(checkStatus, intervalMs);
-          }
-        } catch (error) {
-          reject(error);
-        }
-      };
-      checkStatus();
-    });
-  },
+  downloadJob: async (jobId: string) => (await jobsAPI.downloadJobFile(jobId)).blob,
 
   // Credit methods
   getCreditsWallet: async () => {
@@ -451,8 +457,13 @@ export const jobsAPI = {
     return response.json();
   },
 
-  estimateCredits: async (fileSizeMB: number, scale: number, fileType: string, denoise: number, sharpening: number, faceEnhance: boolean) => {
+  estimateCredits: async (fileSizeMB: number, scale: number, fileType: string, denoise: number, sharpening: number, faceEnhance: boolean, source?: { w: number; h: number } | null): Promise<Estimate> => {
     const formData = new FormData();
+    // Optional: lets the server report the real output size (output_width/output_height)
+    if (source) {
+      formData.append('source_width', String(source.w));
+      formData.append('source_height', String(source.h));
+    }
     formData.append('file_size_mb', fileSizeMB.toString());
     formData.append('scale', scale.toString());
     formData.append('file_type', fileType);
