@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from ..api_models import utc_z
 from ..db import get_db
 from ..models import CreditTransaction, CreditWallet, ProcessingJob, User
 from ..api_models import (AdminJobsResponse, AdminStats, AdminUsersResponse, CreditAdjustmentResponse)
@@ -39,8 +40,8 @@ def _job_row(job: ProcessingJob, email: Optional[str] = None) -> dict:
         "credits_consumed": job.credits_consumed,
         "error_message": job.error_message,
         "worker_id": job.worker_id,
-        "created_at": job.created_at.isoformat() if job.created_at else None,
-        "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+        "created_at": utc_z(job.created_at),
+        "completed_at": utc_z(job.completed_at),
     }
 
 
@@ -92,7 +93,7 @@ def admin_list_users(
                 "is_admin": is_admin_user(u),
                 "credits": wallets[u.id].total_credits if u.id in wallets else 0.0,
                 "job_count": job_counts.get(u.id, 0),
-                "created_at": u.created_at.isoformat(),
+                "created_at": utc_z(u.created_at),
             }
             for u in users
         ],

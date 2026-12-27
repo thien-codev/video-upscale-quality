@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
+from ..api_models import utc_z
 from ..db import get_db
 from ..ledger import add_credits
 from ..models import Payment, PricingPlan, Subscription, User
@@ -85,7 +86,7 @@ def my_subscription(user_id: UUID = Depends(get_current_user), db: Session = Dep
         "plan": plan.name,
         "status": sub.status if sub else "none",
         "billing_cycle": sub.billing_cycle if sub else None,
-        "current_period_end": sub.current_period_end.isoformat() if sub else None,
+        "current_period_end": utc_z(sub.current_period_end) if sub else None,
     }
 
 

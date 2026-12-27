@@ -1,61 +1,99 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { formatEta } from './History';
+import { MISSING_JOB_MESSAGE } from '../routing';
 import { Header, Button, ProgressBar } from '../components';
 import { theme } from '../theme';
-import { Job, jobsAPI } from '../services/api';
+import { Job, jobsAPI, HttpError } from '../services/api';
+import { startPolling } from '../polling';
 
 interface ProcessingProps {
   onNavigate: (page: string) => void;
   currentJob: Job | null;
   onJobUpdate?: (job: Job) => void;
   user?: { username: string; email: string } | null;
+  isAuthenticated?: boolean;
+  onLogout?: () => void;
 }
 
-export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, onJobUpdate, user }) => {
+const ACTIVE = ['pending', 'queued', 'processing'];
+
+export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, onJobUpdate, user, isAuthenticated = false, onLogout }) => {
   const [progress, setProgress] = useState(currentJob?.progress_percentage || 0);
   const [elapsed, setElapsed] = useState(0);
   const [job, setJob] = useState(currentJob);
+  const [offline, setOffline] = useState(false);
+  const [gone, setGone] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  // Callbacks change on every App render; keep the latest in refs so polling is not restarted
+  const onNavigateRef = useRef(onNavigate);
+  const onJobUpdateRef = useRef(onJobUpdate);
+  onNavigateRef.current = onNavigate;
+  onJobUpdateRef.current = onJobUpdate;
+
+  const jobId = currentJob?.id;
+  const statusRef = useRef(currentJob?.status);
+  statusRef.current = currentJob?.status;
 
   useEffect(() => {
-    if (!currentJob) return;
-
-    setProgress(currentJob.progress_percentage);
+    setProgress(currentJob?.progress_percentage || 0);
     setJob(currentJob);
-    if (currentJob.status === 'failed') return; // terminal: nothing left to poll, the error is shown below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentJob]);
 
-    // Poll for job updates every 1 second
-    const pollInterval = setInterval(async () => {
-      try {
-        const updatedJob = await jobsAPI.getJob(currentJob.id);
-        setJob(updatedJob);
-        setProgress(updatedJob.progress_percentage || 0);
+  useEffect(() => {
+    if (!jobId) return;
+    setOffline(false);
+    setGone(false);
+    const initialStatus = statusRef.current;
+    if (initialStatus && !ACTIVE.includes(initialStatus)) return; // terminal: nothing left to poll
 
-        // Notify parent of job update
-        if (onJobUpdate) {
-          onJobUpdate(updatedJob);
-        }
-
-        // Auto-navigate to results when complete
-        if (updatedJob.status === 'completed') {
-          setTimeout(() => onNavigate('results'), 500);
-        } else if (updatedJob.status === 'cancelled') {
-          setTimeout(() => onNavigate('history'), 500);
-        }
-      } catch (error) {
-        console.error('Failed to poll job status:', error);
-      }
-    }, 1000);
-
-    const timer = setInterval(() => {
-      setElapsed((e) => e + 1);
-    }, 1000);
+    let navTimer: ReturnType<typeof setTimeout> | undefined;
+    const stop = startPolling<Job>({
+      fetchJob: () => jobsAPI.getJob(jobId),
+      onUpdate: (updated) => {
+        setJob(updated);
+        setProgress(updated.progress_percentage || 0);
+        onJobUpdateRef.current?.(updated);
+      },
+      onOffline: setOffline,
+      isGone: (e) => e instanceof HttpError && e.status === 404,
+      onGone: () => setGone(true),
+      // Only a definite status from the server changes the page
+      onTerminal: (finished) => {
+        if (finished.status === 'completed') navTimer = setTimeout(() => onNavigateRef.current('results'), 500);
+        else if (finished.status === 'cancelled') navTimer = setTimeout(() => onNavigateRef.current(isAuthenticatedRef.current ? 'history' : 'home'), 500);
+      },
+    });
+    const timer = setInterval(() => setElapsed((e) => e + 1), 1000);
 
     return () => {
-      clearInterval(pollInterval);
+      stop();
       clearInterval(timer);
+      if (navTimer) clearTimeout(navTimer);
     };
-  }, [currentJob, onJobUpdate, onNavigate]);
+  }, [jobId]);
+
+  const isAuthenticatedRef = useRef(isAuthenticated);
+  isAuthenticatedRef.current = isAuthenticated;
+
+  const handleCancel = async () => {
+    if (!job || !ACTIVE.includes(job.status)) {
+      onNavigate('home');
+      return;
+    }
+    setCancelling(true);
+    try {
+      await jobsAPI.cancelJob(job.id);
+      toast.success((job.credits_reserved ?? 0) > 0 ? 'Job cancelled. Your credits were refunded.' : 'Job cancelled.');
+      onNavigate(isAuthenticated ? 'history' : 'home');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Cancel failed');
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   const steps = ['Queued', 'Analyzing input', 'Denoising', 'Upscaling', 'Face enhancement', 'Encoding output'];
   const currentStep = Math.floor((progress || 0) / 15);
@@ -63,7 +101,7 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
   if (!currentJob) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
-        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} user={user} onNavigate={onNavigate} />
+        <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xxxl, textAlign: 'center' }}>
           <p style={{ fontSize: '18px', marginBottom: theme.spacing.lg }}>No job in progress.</p>
           <Button onClick={() => onNavigate('home')}>Go back home</Button>
@@ -92,7 +130,7 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
           .processing-step { padding: 10px 0 !important; }
         }
       `}</style>
-      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} user={user} onNavigate={onNavigate} />
+      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
 
       <main className="processing-main" style={{ maxWidth: '760px', width: '100%', margin: '0 auto', padding: `64px ${theme.spacing.xxxl}`, boxSizing: 'border-box' }}>
         <div className="processing-label" style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '14px', letterSpacing: '.08em', textTransform: 'uppercase', color: '#416180' }}>
@@ -105,25 +143,28 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
 
         <ProgressBar percentage={progress} />
 
-        <div className="processing-info" style={{ fontFamily: theme.fonts.mono, fontSize: '12px', color: theme.colors.textMuted, marginTop: theme.spacing.md, marginBottom: `${theme.spacing.xxxl} * 1.75` }}>
+        <div className="processing-info" style={{ fontFamily: theme.fonts.mono, fontSize: '12px', color: theme.colors.textMuted, marginTop: theme.spacing.md, marginBottom: `calc(${theme.spacing.xxxl} * 1.75)` }}>
           Progress: {Math.round(progress)}% · Elapsed: {elapsed}s
           {job?.estimated_remaining_seconds != null && (job?.status === 'processing') && (
             <span data-testid="eta"> · About {formatEta(job.estimated_remaining_seconds)}</span>
           )}
           {' '}· Status: {job?.status || currentJob?.status}
         </div>
-        {job && ['pending', 'queued', 'processing'].includes(job.status) && (
+        {offline && (
+          <div role="status" data-testid="offline-note" style={{ background: '#fff3cd', color: '#856404', padding: `${theme.spacing.sm} ${theme.spacing.md}`, borderRadius: theme.borderRadius, fontSize: '13px', marginBottom: theme.spacing.md }}>
+            You appear to be offline. Reconnecting... your job keeps running on the server.
+          </div>
+        )}
+        {gone && (
+          <div role="alert" data-testid="job-gone" style={{ background: '#ffe8e8', color: theme.colors.error, padding: `${theme.spacing.sm} ${theme.spacing.md}`, borderRadius: theme.borderRadius, fontSize: '13px', marginBottom: theme.spacing.md }}>
+            {MISSING_JOB_MESSAGE}
+          </div>
+        )}
+        {job && ACTIVE.includes(job.status) && (
           <button
             data-testid="cancel-job"
-            onClick={async () => {
-              try {
-                await jobsAPI.cancelJob(job.id);
-                toast.success('Job cancelled. Your credits were refunded.');
-                onNavigate('history');
-              } catch (e) {
-                toast.error(e instanceof Error ? e.message : 'Cancel failed');
-              }
-            }}
+            disabled={cancelling}
+            onClick={handleCancel}
             style={{ background: 'transparent', border: `1px solid ${theme.colors.border}`, padding: '8px 16px', cursor: 'pointer', marginBottom: theme.spacing.xl }}
           >
             Cancel job
@@ -176,8 +217,8 @@ export const Processing: React.FC<ProcessingProps> = ({ onNavigate, currentJob, 
         )}
 
         {/* Actions */}
-        <div style={{ display: 'flex', gap: theme.spacing.md, marginTop: `${theme.spacing.xxxl} * 1.75` }}>
-          <Button variant="secondary" onClick={() => onNavigate('home')}>
+        <div style={{ display: 'flex', gap: theme.spacing.md, marginTop: `calc(${theme.spacing.xxxl} * 1.75)` }}>
+          <Button variant="secondary" disabled={cancelling} onClick={handleCancel}>
             Cancel
           </Button>
         </div>

@@ -4,7 +4,7 @@ import { theme } from '../theme';
 
 interface HomeProps {
   onNavigate: (page: string) => void;
-  onUpload: (file: File) => void;
+  onUpload: (file: File, addMore?: boolean) => void;
   isAuthenticated?: boolean;
   user?: { username: string; email: string } | null;
   onLogout?: () => void;
@@ -17,6 +17,13 @@ export const Home: React.FC<HomeProps> = ({ onNavigate, onUpload, isAuthenticate
   const handleFileSelect = (file: File) => {
     onUpload(file);
   };
+
+  // Several files at once: the first starts the list, the others are added to it
+  const handleFiles = (files: FileList | File[]) => {
+    Array.from(files).forEach((f, i) => onUpload(f, i > 0));
+  };
+
+  const openPicker = () => fileInputRef.current?.click();
 
 
   return (
@@ -81,11 +88,20 @@ export const Home: React.FC<HomeProps> = ({ onNavigate, onUpload, isAuthenticate
             onDrop={(e) => {
               e.preventDefault();
               setDragActive(false);
-              if (e.dataTransfer.files?.length) {
-                onUpload(e.dataTransfer.files[0]);
+              if (e.dataTransfer.files?.length) handleFiles(e.dataTransfer.files);
+            }}
+            onClick={openPicker}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                openPicker();
               }
             }}
-            onClick={() => fileInputRef.current?.click()}
+            role="button"
+            tabIndex={0}
+            aria-label="Upload images or videos: drop files here or press Enter to choose files"
+            data-testid="home-dropzone"
             style={{
               position: 'relative',
               border: `1.5px dashed ${theme.colors.borderDark}`,
@@ -117,7 +133,21 @@ export const Home: React.FC<HomeProps> = ({ onNavigate, onUpload, isAuthenticate
               </div>
             </div>
 
-            <div className="home-upload-buttons" style={{ display: 'flex', gap: theme.spacing.md }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,video/*"
+              multiple
+              data-testid="home-file-input"
+              style={{ display: 'none' }}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                if (e.target.files?.length) handleFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+
+            <div className="home-upload-buttons" onClick={(e) => e.stopPropagation()} style={{ display: 'flex', gap: theme.spacing.md }}>
               <label style={{ cursor: 'pointer' }}>
                 <div style={{ background: theme.colors.primary, color: '#f2f2f3', border: 'none', padding: '13px 24px', borderRadius: theme.borderRadius, fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '17px', cursor: 'pointer', display: 'inline-block' }}>
                   Upload Image

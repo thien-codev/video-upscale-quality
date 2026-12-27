@@ -86,7 +86,7 @@ def test_upload_process_download_with_local_backend(app_client, auth_headers, qu
     db_session.expire_all()
     job = db_session.get(ProcessingJob, job.id)
     assert job.status == "completed", job.error_message
-    assert job.output_file_path == f"jobs/{job_id}/output/same_hd.png"
+    assert job.output_file_path == f"jobs/{job_id}/output/same_upscaled.png"
 
     d = app_client.get(f"/api/v1/jobs/{job_id}/download", headers=auth_headers)
     assert d.status_code == 200

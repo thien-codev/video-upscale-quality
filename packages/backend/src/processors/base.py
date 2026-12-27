@@ -23,6 +23,7 @@ class ImageUpscaleConfig:
     tile_size: int = 256
     sharpening: float = 0.0  # 0.0-100.0
     output_format: str = None  # jpg, png, webp, etc
+    target_size: Optional[tuple] = None  # exact (width, height) of the result; None = scale_factor x source
 
 
 @dataclass
@@ -34,6 +35,7 @@ class VideoUpscaleConfig:
     sharpening: float = 0.0  # 0.0-100.0
     preserve_audio: bool = True
     output_format: str = "mp4"
+    target_size: Optional[tuple] = None  # exact (width, height) of the result; None = fixed target of the scale
 
 
 @dataclass

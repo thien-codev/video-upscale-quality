@@ -15,6 +15,7 @@ from fastapi.responses import RedirectResponse
 from jose import jwt as jose_jwt
 from jose import JWTError
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -56,10 +57,11 @@ def _token_response(db: Session, user: User, family_id: Optional[UUID] = None) -
     """A new access + refresh token pair. A refresh token starts a new family unless
     one is given (rotation keeps the family)."""
     settings = get_settings()
-    refresh, _ = issue_refresh_token(db, user.id, family_id)
+    refresh, row = issue_refresh_token(db, user.id, family_id)
+    session_id = row.family_id  # the access token is tied to this sign-in: logout ends both
     db.commit()
     return TokenResponse(
-        access_token=create_access_token(user.id),
+        access_token=create_access_token(user.id, session_id=session_id),
         token_type="bearer",
         expires_in=settings.jwt_access_minutes * 60,
         refresh_token=refresh,
@@ -143,9 +145,15 @@ def register(request: UserRegisterRequest, db: Session = Depends(get_db)):
         auth_provider="password",
     )
     db.add(user)
-    db.flush()  # assigns user.id
-    _grant_welcome_credits(db, user)
-    db.commit()
+    try:
+        db.flush()  # assigns user.id; the unique constraints decide a race between two identical registrations
+        _grant_welcome_credits(db, user)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.query(User).filter(func.lower(User.email) == email).first():
+            raise ApiError(409, "email_taken", "User with this email already exists")
+        raise ApiError(409, "username_taken", "Username already taken")
     db.refresh(user)
 
     try:
@@ -199,6 +207,7 @@ def get_or_create_apple_user(db: Session, claims: dict, first_name: Optional[str
         if not email_verified:
             raise ApiError(403, "email_not_verified", "Your Apple email is not verified")
         existing.apple_sub = sub
+        _take_over_unverified(db, existing)
         existing.email_verified = True
         db.commit()
         return existing
@@ -212,12 +221,38 @@ def get_or_create_apple_user(db: Session, claims: dict, first_name: Optional[str
         auth_provider="apple",
         email_verified=email_verified,
     )
+    return _insert_social_user(db, user, lookup=lambda: db.query(User).filter(User.apple_sub == sub).first())
+
+
+def _insert_social_user(db: Session, user: User, lookup) -> User:
+    """Insert a user created by a social sign-in. Two simultaneous first sign-ins race on the unique
+    constraints: the loser rolls back and gets the winner's account instead of a 500."""
     db.add(user)
-    db.flush()
-    _grant_welcome_credits(db, user)
-    db.commit()
+    try:
+        db.flush()
+        _grant_welcome_credits(db, user)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        winner = lookup() or db.query(User).filter(func.lower(User.email) == (user.email or "").lower()).first()
+        if winner is None:
+            raise ApiError(409, "account_conflict", "Could not create the account. Please try again.")
+        return winner
     db.refresh(user)
     return user
+
+
+def _take_over_unverified(db: Session, existing: User) -> None:
+    """A provider has just proved ownership of this email. If the account that holds it never verified
+    the address, whoever registered it may be a squatter (pre-registration hijack): drop their password
+    and end every session they have, so only the real owner (via the provider) can use the account."""
+    if existing.email_verified:
+        return
+    if existing.password_hash:
+        existing.password_hash = None
+    db.query(RefreshToken).filter(RefreshToken.user_id == existing.id, RefreshToken.revoked_at.is_(None)).update(
+        {RefreshToken.revoked_at: datetime.utcnow()}, synchronize_session=False)
+    logger.warning("unverified account taken over by provider sign-in", extra={"user_id": str(existing.id)})
 
 
 def _sign_in_response(db: Session, user: User) -> TokenResponse:
@@ -435,6 +470,7 @@ def get_or_create_google_user(db: Session, claims: dict) -> User:
         if not email_verified:
             raise PermissionError("email not verified by Google")
         existing.google_sub = sub
+        _take_over_unverified(db, existing)
         existing.email_verified = True
         if picture_url:
             existing.profile_picture_url = picture_url
@@ -450,12 +486,7 @@ def get_or_create_google_user(db: Session, claims: dict) -> User:
         profile_picture_url=picture_url,
         email_verified=email_verified,
     )
-    db.add(user)
-    db.flush()
-    _grant_welcome_credits(db, user)
-    db.commit()
-    db.refresh(user)
-    return user
+    return _insert_social_user(db, user, lookup=lambda: db.query(User).filter(User.google_sub == sub).first())
 
 
 @google_router.get("/login", status_code=302, response_class=RedirectResponse,

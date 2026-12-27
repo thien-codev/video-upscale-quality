@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 from src.models import CreditTransaction, CreditWallet, ProcessingJob, Subscription, User
 
-from .conftest import png_bytes
+from .conftest import mp4_bytes, png_bytes
 
 BATCH = "/api/v1/jobs/batch"
 
@@ -93,7 +93,7 @@ def test_batch_rejects_unsupported_file(app_client, auth_headers, queued, db_ses
 def test_video_never_gets_an_image_output_format(app_client, queued, db_session):
     """The upload form defaults output_format to png; a video job must still write a video
     (a .png target made ffmpeg fail with 'Cannot write more than one file')."""
-    r = app_client.post("/api/v1/jobs", files=[("file", ("clip.mp4", b"\x00" * 2048, "video/mp4"))],
+    r = app_client.post("/api/v1/jobs", files=[("file", ("clip.mp4", mp4_bytes(), "video/mp4"))],
                         data={"scale": "2", "output_format": "png"})
     assert r.status_code == 200, r.text
     job = db_session.query(ProcessingJob).filter_by(input_filename="clip.mp4").one()

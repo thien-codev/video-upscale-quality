@@ -189,7 +189,10 @@ def test_guest_upload_uses_one_token_for_upload_and_job(app_client, queued):
 
 def test_upload_is_checked_against_plan_limits_up_front(app_client):
     headers = make_user(app_client)
-    r = app_client.post("/api/v1/uploads", headers=headers, json={"filename": "a.mp4", "size": 1000, "scale": 4})
+    # without the file's pixel size the output (and so the plan limit) is not known yet: checked on complete
+    assert app_client.post("/api/v1/uploads", headers=headers, json={"filename": "a.mp4", "size": 1000, "scale": 4}).status_code == 201
+    r = app_client.post("/api/v1/uploads", headers=headers, json={"filename": "a.mp4", "size": 1000, "scale": 4,
+                                                                  "source_width": 1280, "source_height": 720})
     assert r.status_code == 403 and r.json()["error"]["code"] == "plan_resolution_limit"
     assert app_client.post("/api/v1/uploads", headers=headers, json={"filename": "a.txt", "size": 5}).status_code == 400
 

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Header, Input } from '../components';
 import { theme } from '../theme';
-import { authAPI, GOOGLE_LOGIN_URL } from '../services/api';
+import { authAPI, GOOGLE_LOGIN_URL, HttpError } from '../services/api';
+import { usernameFromEmail, friendlyRegisterError } from '../username';
 
 interface SignInProps {
   onNavigate: (page: string) => void;
@@ -91,19 +92,23 @@ export const SignIn: React.FC<SignInProps> = ({ onNavigate, onLogin, initialErro
         localStorage.setItem('token', response.access_token);
         onLogin();
       } else {
-        // Auto-generate username from email, ensure at least 3 characters
-        let generatedUsername = email.trim().split('@')[0];
-        if (generatedUsername.length < 3) {
-          // Pad with numbers if too short (e.g., "a" -> "a01")
-          generatedUsername = generatedUsername + '01'.substring(0, 3 - generatedUsername.length);
+        // The username is generated from the email; if it is taken, retry with a random suffix
+        let response;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            response = await authAPI.register(usernameFromEmail(email, attempt), email.trim(), password);
+            break;
+          } catch (err) {
+            if (err instanceof HttpError && err.code === 'username_taken' && attempt < 4) continue;
+            throw err;
+          }
         }
-        const response = await authAPI.register(generatedUsername, email.trim(), password);
         localStorage.setItem('token', response.access_token);
         onLogin();
       }
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Something went wrong';
-      setError(makeErrorUserFriendly(errorMsg));
+      setError(makeErrorUserFriendly(friendlyRegisterError(errorMsg)));
     } finally {
       setLoading(false);
     }

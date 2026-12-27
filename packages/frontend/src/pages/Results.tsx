@@ -1,17 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { Header, Button, SegmentControl } from '../components';
 import { theme } from '../theme';
+import toast from 'react-hot-toast';
 import { Job, jobsAPI } from '../services/api';
+import { downloadFilename } from '../download';
 
 interface ResultsProps {
   onNavigate: (page: string) => void;
   currentJob: Job | null;
   originalImageUrl: string | null;
   onLogout: () => void;
+  isAuthenticated?: boolean;
   user?: { username: string; email: string } | null;
 }
 
-export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, originalImageUrl, onLogout, user }) => {
+export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, originalImageUrl, onLogout, isAuthenticated = true, user }) => {
   const [viewMode, setViewMode] = useState('Slider');
   const [downloading, setDownloading] = useState(false);
   const [sliderPosition, setSliderPosition] = useState(50);
@@ -46,16 +49,27 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
     });
   }, []);
 
+  const [resultError, setResultError] = useState<string | null>(null);
+
   useEffect(() => {
-    if (currentJob?.id) {
-      // Load result image from download endpoint as blob URL
-      jobsAPI.downloadJob(currentJob.id).then((blob) => {
-        const url = URL.createObjectURL(blob);
-        setResultImageUrl(url);
-      }).catch((error) => {
-        console.error('Failed to load result image:', error);
-      });
-    }
+    if (!currentJob?.id) return;
+    // Load the result from the download endpoint as a blob URL; revoke it when the job changes or the page closes
+    let cancelled = false;
+    let url: string | null = null;
+    setResultImageUrl(null);
+    setResultSize(null);
+    setResultError(null);
+    jobsAPI.downloadJob(currentJob.id).then((blob) => {
+      if (cancelled) return;
+      url = URL.createObjectURL(blob);
+      setResultImageUrl(url);
+    }).catch((error) => {
+      if (!cancelled) setResultError(error instanceof Error ? error.message : 'Could not load the result');
+    });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
   }, [currentJob?.id]);
 
   useEffect(() => {
@@ -114,28 +128,29 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
   const dimensionsLabel =
     originalSize && resultSize
       ? `${originalSize.w}×${originalSize.h} → ${resultSize.w}×${resultSize.h}${scaleLabel ? ` · ${scaleLabel}x` : ''}`
-      : 'Loading dimensions…';
+      : resultSize && !originalImageUrl
+        ? `${resultSize.w}×${resultSize.h}`
+        : resultError
+          ? ''
+          : 'Loading dimensions…';
 
   const handleDownload = async () => {
     setDownloading(true);
     try {
-      const blob = await jobsAPI.downloadJob(currentJob.id);
+      const { blob, contentDisposition } = await jobsAPI.downloadJobFile(currentJob.id);
 
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-
-      // Get output format from job config, or use input file type as fallback
-      const outputFormat = currentJob.config?.output_format || currentJob.input_filename.split('.').pop() || 'jpg';
-      const baseFilename = currentJob.input_filename.split('.')[0];
-      a.download = `${baseFilename}_upscaled.${outputFormat.toLowerCase()}`;
+      // The server's name (Content-Disposition) wins; otherwise the job's name with the right extension
+      a.download = downloadFilename(contentDisposition, currentJob);
 
       document.body.appendChild(a);
       a.click();
-      window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
+      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
     } catch (error) {
-      alert('Download failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
+      toast.error('Download failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
     } finally {
       setDownloading(false);
     }
@@ -170,7 +185,7 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
           .results-metadata div { padding: 8px 0 !important; }
         }
       `}</style>
-      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={true} user={user} onLogout={onLogout} onNavigate={onNavigate} />
+      <Header currentPage="Upscaler" onSignIn={() => onNavigate('signin')} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
 
       <div className="results-layout" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 340px', flex: 1, minHeight: 0 }}>
         {/* Center - Preview */}
@@ -223,16 +238,17 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
                     width: '100%',
                     height: '100%',
                     objectFit: 'contain',
-                    clipPath: `inset(0 0 0 ${sliderPosition}%)`,
+                    clipPath: originalImageUrl ? `inset(0 0 0 ${sliderPosition}%)` : undefined,
                     userSelect: 'none',
-                  }, { onSize: setResultSize })
+                  }, { ref: originalImageUrl ? undefined : imageRef, onSize: setResultSize })
                 ) : (
                   <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#1d2d3d', color: '#f2f2f3' }}>
-                    No output file path
+                    {resultError ? `Could not load the result: ${resultError}` : resultImageUrl === null ? 'Loading result…' : 'No output file path'}
                   </div>
                 )}
 
-                {/* Slider handle */}
+                {/* Slider handle: only when there is an original to compare with */}
+                {originalImageUrl && (
                 <div
                   style={{
                     position: 'absolute',
@@ -286,10 +302,13 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
                     ⇆
                   </div>
                 </div>
+                )}
 
-                <span className="results-labels" style={{ position: 'absolute', top: '12px', left: '12px', background: 'rgba(29,31,32,0.7)', color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
-                  Original
-                </span>
+                {originalImageUrl && (
+                  <span className="results-labels" style={{ position: 'absolute', top: '12px', left: '12px', background: 'rgba(29,31,32,0.7)', color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
+                    Original
+                  </span>
+                )}
 
                 <span className="results-labels" style={{ position: 'absolute', top: '12px', right: '12px', background: theme.colors.primary, color: '#f2f2f3', padding: `${theme.spacing.sm} ${theme.spacing.md}`, fontSize: '12px' }}>
                   Enhanced
@@ -327,12 +346,11 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
               <strong style={{ color: theme.colors.text, fontWeight: 600 }}>Done</strong> · {currentJob.input_filename} processed
             </div>
             <div style={{ flex: 1 }} />
-            <Button variant="secondary">Share</Button>
           </div>
         </section>
 
         {/* Right Sidebar - Metadata */}
-        <aside className="results-sidebar" style={{ borderLeft: `1px solid ${theme.colors.border}`, padding: theme.spacing.xxxl, display: 'flex', flexDirection: 'column', gap: `${theme.spacing.xxxl} * 1.25` }}>
+        <aside className="results-sidebar" style={{ borderLeft: `1px solid ${theme.colors.border}`, padding: theme.spacing.xxxl, display: 'flex', flexDirection: 'column', gap: `calc(${theme.spacing.xxxl} * 1.25)` }}>
           <div>
             <div style={{ fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, marginBottom: theme.spacing.md }}>
               Job Info
@@ -349,7 +367,7 @@ export const Results: React.FC<ResultsProps> = ({ onNavigate, currentJob, origin
                 Status
               </div>
               <div style={{ padding: `${theme.spacing.md} 0`, borderBottom: `1px solid ${theme.colors.border}`, fontFamily: theme.fonts.mono }}>
-                <span style={{ background: '#c3fad3', color: '#2f8559', padding: '2px 6px', borderRadius: '3px' }}>
+                <span style={{ background: currentJob.status === 'completed' ? '#c3fad3' : '#ffe8e8', color: currentJob.status === 'completed' ? '#2f8559' : '#c92a2a', padding: '2px 6px', borderRadius: '3px' }}>
                   {currentJob.status}
                 </span>
               </div>

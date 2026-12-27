@@ -30,7 +30,7 @@ def emit(line: str) -> None:
 def probe(video_path: Path) -> dict:
     """Return width, height, duration (s) and frame count (0 if unknown)."""
     cmd = [
-        "ffprobe", "-v", "error",
+        "ffprobe", "-v", "error", "-protocol_whitelist", "file",
         "-select_streams", "v:0",
         "-show_entries", "stream=width,height,nb_frames,duration:format=duration",
         "-of", "json", str(video_path),
@@ -56,16 +56,29 @@ def target_size(width: int, height: int, scale: int) -> tuple[int, int]:
     return tw, th
 
 
-def upscale(input_path: Path, output_path: Path, scale: int, crf: int = 20, preset: str = "veryfast") -> None:
+def parse_size(text: str) -> tuple[int, int]:
+    try:
+        w, h = (int(v) for v in text.lower().split("x"))
+    except ValueError:
+        raise SystemExit(f"--size must look like 3840x2160, got {text!r}")
+    if w < 2 or h < 2 or w % 2 or h % 2:
+        raise SystemExit("--size needs even numbers of at least 2 (yuv420p video)")
+    return w, h
+
+
+def upscale(input_path: Path, output_path: Path, scale: int, crf: int = 20, preset: str = "veryfast",
+            size: tuple[int, int] | None = None) -> None:
     info = probe(input_path)
-    tw, th = target_size(info["width"], info["height"], scale)
+    # --size is the exact output (the backend computed it as source x scale, capped at 4K);
+    # without it the old fixed targets per scale apply
+    tw, th = size or target_size(info["width"], info["height"], scale)
     emit(f"Input: {info['width']}x{info['height']}, {info['duration']:.1f}s -> output {tw}x{th}")
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     vf = (f"scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=lanczos,"
           f"pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:color=black,format=yuv420p")
     cmd = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostats",
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostats", "-protocol_whitelist", "file",
         "-i", str(input_path),
         "-vf", vf,
         "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
@@ -113,6 +126,7 @@ def main() -> int:
                         help="Output file (.mp4) or directory (output_<res>.mp4 is written inside)")
     parser.add_argument("--scale", type=int, default=4, choices=[2, 3, 4],
                         help="2=1080p, 3=2K, 4=4K")
+    parser.add_argument("--size", default=None, help="exact output size WxH (overrides the target of --scale)")
     parser.add_argument("--crf", type=int, default=20)
     parser.add_argument("--preset", default="veryfast")
     args = parser.parse_args()
@@ -123,7 +137,8 @@ def main() -> int:
     out = args.output or args.input.parent / f"output_{args.scale}x"
     if out.suffix == "":
         out = out / OUTPUT_NAMES[args.scale]
-    upscale(args.input, out, args.scale, crf=args.crf, preset=args.preset)
+    upscale(args.input, out, args.scale, crf=args.crf, preset=args.preset,
+            size=parse_size(args.size) if args.size else None)
     return 0
 
 

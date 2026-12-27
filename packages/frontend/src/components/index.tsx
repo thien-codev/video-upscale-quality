@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { theme } from '../theme';
 
 // Button Component
@@ -74,6 +74,15 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSignIn, isAuthenticated = false, user, onLogout, onNavigate, style }) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const navItems = [
+    { name: 'Upscaler', page: 'home' },
+    { name: 'Pricing', page: 'pricing' },
+    { name: 'Examples', page: 'examples' },
+    { name: 'Settings', page: 'settings' },
+    ...(isAuthenticated ? [{ name: 'History', page: 'history' }] : []),
+    ...(isAuthenticated && user?.is_admin ? [{ name: 'Admin', page: 'admin' }] : []),
+  ];
   return (
     <header
       style={{
@@ -99,9 +108,13 @@ export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSign
           .header-nav button { padding: 4px 8px !important; font-size: 12px !important; }
           .header-auth button { font-size: 12px !important; padding: 6px 12px !important; }
         }
+        .header-menu-toggle { display: none; }
+        .header-mobile-menu { display: none; }
         @media (max-width: 480px) {
-          .header-nav button { display: none; }
-          .header-nav { flex: 1 !important; }
+          .header-nav { display: none !important; }
+          .header-menu-toggle { display: inline-flex; margin-left: auto; }
+          .header-mobile-menu { display: flex; }
+          header { gap: 8px !important; padding: 0 12px !important; flex-wrap: nowrap !important; }
         }
       `}</style>
       <button
@@ -141,14 +154,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSign
           minWidth: 0,
         }}
       >
-        {[
-          { name: 'Upscaler', page: 'home' },
-          { name: 'Pricing', page: 'pricing' },
-          { name: 'Examples', page: 'examples' },
-          { name: 'Settings', page: 'settings' },
-          ...(isAuthenticated ? [{ name: 'History', page: 'history' }] : []),
-          ...(isAuthenticated && user?.is_admin ? [{ name: 'Admin', page: 'admin' }] : []),
-        ].map((item) => (
+        {navItems.map((item) => (
           <button
             key={item.name}
             onClick={() => {
@@ -173,6 +179,40 @@ export const Header: React.FC<HeaderProps> = ({ currentPage = 'Upscaler', onSign
           </button>
         ))}
       </nav>
+
+      <button
+        type="button"
+        className="header-menu-toggle"
+        aria-label="Menu"
+        aria-expanded={menuOpen}
+        aria-controls="header-mobile-menu"
+        onClick={() => setMenuOpen((o) => !o)}
+        style={{ alignItems: 'center', justifyContent: 'center', width: '40px', height: '40px', background: 'transparent', border: `1px solid ${theme.colors.border}`, borderRadius: theme.borderRadius, cursor: 'pointer', fontSize: '20px', lineHeight: 1 }}
+      >
+        {menuOpen ? '\u2715' : '\u2630'}
+      </button>
+      {menuOpen && (
+        <nav
+          id="header-mobile-menu"
+          className="header-mobile-menu"
+          aria-label="Main"
+          style={{ position: 'fixed', top: '60px', left: 0, right: 0, zIndex: 1000, flexDirection: 'column', background: 'white', borderBottom: `1px solid ${theme.colors.border}`, boxShadow: '0 8px 16px rgba(0,0,0,0.08)' }}
+        >
+          {navItems.map((item) => (
+            <button
+              key={item.name}
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onNavigate?.(item.page);
+              }}
+              style={{ padding: '14px 16px', textAlign: 'left', background: currentPage === item.name ? theme.colors.primaryLight : 'transparent', border: 'none', borderBottom: `1px solid ${theme.colors.border}`, fontFamily: theme.fonts.barlowCondensed, fontWeight: 600, fontSize: '18px', cursor: 'pointer' }}
+            >
+              {item.name}
+            </button>
+          ))}
+        </nav>
+      )}
 
       <div className="header-auth" style={{ display: 'flex', alignItems: 'center', gap: theme.spacing.md }}>
         {isAuthenticated ? (

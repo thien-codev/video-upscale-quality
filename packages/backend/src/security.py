@@ -47,13 +47,16 @@ def safe_equal(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
-def create_access_token(user_id: UUID, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(user_id: UUID, expires_delta: Optional[timedelta] = None,
+                        session_id: Optional[UUID] = None) -> str:
     """
     Create a JWT access token.
 
     Args:
         user_id: User ID to encode in token
-        expires_delta: Custom expiry time (default: 24 hours)
+        expires_delta: Custom expiry time (default: jwt_access_minutes)
+        session_id: the refresh-token family this sign-in belongs to ("sid" claim). Logout revokes the
+            family, which ends the access token at once (see authenticate_token).
 
     Returns:
         JWT token string
@@ -69,6 +72,8 @@ def create_access_token(user_id: UUID, expires_delta: Optional[timedelta] = None
         "iat": datetime.utcnow(),
         "typ": "access",
     }
+    if session_id is not None:
+        to_encode["sid"] = str(session_id)
 
     encoded_jwt = jwt.encode(
         to_encode,
@@ -110,8 +115,11 @@ def verify_token(token: str) -> dict:
 
 
 def authenticate_token(token: str, db: Session) -> UUID:
-    """Full check of an access token: signature, expiry, user exists and is active."""
-    from .models import User  # avoid import cycle at module load
+    """Full check of an access token: signature, expiry, user exists and is active, and the sign-in
+    session (refresh-token family in the "sid" claim) is still alive: logout, logout/all, a password
+    change or reuse detection revoke it, and the access token stops working immediately.
+    Tokens without "sid" (issued before this check existed) stay valid until they expire."""
+    from .models import RefreshToken, User  # avoid import cycle at module load
 
     claims = decode_access_token(token)
     user = db.query(User).filter(User.id == claims["user_id"]).first()
@@ -119,6 +127,17 @@ def authenticate_token(token: str, db: Session) -> UUID:
         raise _auth_error("invalid_token", "This account no longer exists")
     if not user.is_active:
         raise ApiError(403, "account_disabled", "User account is disabled")
+    sid = claims.get("sid")
+    if sid:
+        try:
+            family = UUID(str(sid))
+        except ValueError:
+            raise _auth_error("invalid_token", "Invalid access token")
+        alive = db.query(RefreshToken.id).filter(
+            RefreshToken.family_id == family, RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None)
+        ).first()
+        if alive is None:
+            raise _auth_error("session_revoked", "You have been signed out. Please sign in again.")
     return user.id
 
 
@@ -150,8 +169,11 @@ def get_optional_user(
 
 
 def is_admin_user(user) -> bool:
-    """users.is_admin, or the email is listed in ADMIN_EMAILS."""
+    """users.is_admin, or the email is listed in ADMIN_EMAILS *and* the owner proved the address
+    (email_verified). Without the second condition anyone could register an admin's address first."""
     if user is None or not user.is_active:
         return False
+    if user.is_admin:
+        return True
     admin_emails = {e.strip().lower() for e in get_settings().admin_emails}
-    return bool(user.is_admin) or (user.email or "").lower() in admin_emails
+    return bool(user.email_verified) and (user.email or "").lower() in admin_emails

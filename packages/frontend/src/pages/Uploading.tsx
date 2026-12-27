@@ -9,6 +9,7 @@ interface UploadingProps {
   onNavigate: (page: string) => void;
   onSignIn: () => void;
   user?: { username: string; email: string } | null;
+  onLogout?: () => void;
 }
 
 export const Uploading: React.FC<UploadingProps> = ({
@@ -18,6 +19,7 @@ export const Uploading: React.FC<UploadingProps> = ({
   onNavigate,
   onSignIn,
   user,
+  onLogout,
 }) => {
   const [progress, setProgress] = useState(0);
 
@@ -36,9 +38,10 @@ export const Uploading: React.FC<UploadingProps> = ({
     }, 300);
 
     // Complete after file is processed
+    let finishTimer: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       setProgress(100);
-      setTimeout(() => {
+      finishTimer = setTimeout(() => {
         onUploadComplete();
       }, 500);
     }, 1500);
@@ -46,13 +49,14 @@ export const Uploading: React.FC<UploadingProps> = ({
     return () => {
       clearInterval(interval);
       clearTimeout(timer);
+      clearTimeout(finishTimer);
     };
   }, [uploadedFile, onUploadComplete]);
 
   if (!uploadedFile) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
-        <Header currentPage="Upscaler" onSignIn={onSignIn} isAuthenticated={isAuthenticated} user={user} onNavigate={onNavigate} />
+        <Header currentPage="Upscaler" onSignIn={onSignIn} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xxxl }}>
           <p>No file to upload</p>
         </div>
@@ -74,7 +78,7 @@ export const Uploading: React.FC<UploadingProps> = ({
           .uploading-heading { font-size: 28px !important; }
         }
       `}</style>
-      <Header currentPage="Upscaler" onSignIn={onSignIn} isAuthenticated={isAuthenticated} user={user} onNavigate={onNavigate} />
+      <Header currentPage="Upscaler" onSignIn={onSignIn} isAuthenticated={isAuthenticated} user={user} onLogout={onLogout} onNavigate={onNavigate} />
 
       <div className="uploading-container" style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xxxl }}>
         <div style={{ maxWidth: '500px', width: '100%', textAlign: 'center' }}>

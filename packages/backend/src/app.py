@@ -30,9 +30,9 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        docs_url="/docs",
-        redoc_url="/redoc",
-        openapi_url="/openapi.json",
+        docs_url="/docs" if settings.docs_are_enabled else None,
+        redoc_url="/redoc" if settings.docs_are_enabled else None,
+        openapi_url="/openapi.json" if settings.docs_are_enabled else None,
     )
 
     # Initialize database (dev only; deployments run `alembic upgrade head`)

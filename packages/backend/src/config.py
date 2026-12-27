@@ -4,7 +4,17 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
+
+# Secrets that ship in the repo, compose files or docs. Never acceptable in production.
+KNOWN_DEFAULT_JWT_SECRETS = {
+    "your-secret-key-change-in-production",
+    "dev-secret-key-change-in-production",
+    "your-super-secret-jwt-key-change-in-production",
+    "test-secret", "secret", "changeme", "change-me", "dev-secret", "jwt-secret", "password",
+}
+MIN_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -15,6 +25,8 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     debug: bool = False
     environment: str = "development"
+    # DOCS_ENABLED: serve /docs, /redoc and /openapi.json. Unset = on, except in production.
+    docs_enabled: Optional[bool] = None
 
     # Server
     host: str = "0.0.0.0"
@@ -125,6 +137,16 @@ class Settings(BaseSettings):
     upscale_script_dir: str = str(Path(__file__).resolve().parents[3] / "scripts")
     max_concurrent_jobs: int = 10  # per-user ceiling on top of the plan's concurrent_jobs
     job_timeout_seconds: int = 3600  # 1 hour
+    # Reaper (beat task): jobs the workers lost are failed and refunded after these times.
+    reaper_interval_seconds: int = 300
+    reaper_processing_timeout_minutes: int = 60  # status=processing for longer than this
+    reaper_pending_timeout_minutes: int = 15  # pending and no longer in the broker for longer than this
+    # Upload content checks (before any credit is charged)
+    max_image_pixels: int = 100_000_000  # decoded size of an input image (decompression-bomb guard)
+    max_video_duration_seconds: int = 7200
+    # Output cap: the longest/shortest side of the largest result (4K UHD), orientation aware
+    max_output_long_side: int = 3840
+    max_output_short_side: int = 2160
 
     # Celery
     celery_broker_url: str = "redis://localhost:6379/1"
@@ -159,8 +181,14 @@ class Settings(BaseSettings):
 
     # Rate limits (issue #24). Fixed windows per IP or per user.
     rate_limit_enabled: bool = True
-    rate_limit_backend: str = "memory"  # memory (one API process) | redis (shared by all workers)
-    trust_proxy_headers: bool = False  # True only behind a proxy that sets X-Forwarded-For
+    # auto: Redis when REDIS_URL is set in the environment (shared by every API process), else memory.
+    # memory: this process only. redis: always Redis. Redis errors fall back to memory, never to "no limit".
+    rate_limit_backend: str = "auto"
+    # X-Forwarded-For is believed only when the direct peer is one of TRUSTED_PROXIES
+    # (comma separated IPs or CIDRs, e.g. "10.0.0.0/8,172.16.0.0/12"). Empty = never believed.
+    trusted_proxies: str = ""
+    # Legacy switch: true without TRUSTED_PROXIES trusts the header from any peer (logs a warning).
+    trust_proxy_headers: bool = False
     rate_limit_auth_per_minute: int = 10  # login, register, refresh, per IP
     rate_limit_jobs_per_minute_ip: int = 20  # job creation, per IP
     rate_limit_jobs_per_minute_user: int = 30  # job creation, per signed-in user
@@ -168,6 +196,30 @@ class Settings(BaseSettings):
 
     # Admin: these emails are treated as admins in addition to users.is_admin
     admin_emails: list[str] = []
+
+    @property
+    def docs_are_enabled(self) -> bool:
+        if self.docs_enabled is not None:
+            return self.docs_enabled
+        return self.environment.strip().lower() not in ("production", "prod")
+
+    @model_validator(mode="after")
+    def _refuse_weak_secrets_in_production(self):
+        """S1: a public default JWT secret lets anyone mint tokens for any user (admins included)."""
+        if self.environment.strip().lower() not in ("production", "prod"):
+            return self
+        secret = (self.jwt_secret or "").strip()
+        problems = []
+        if secret.lower() in KNOWN_DEFAULT_JWT_SECRETS or "change-in-production" in secret.lower():
+            problems.append("JWT_SECRET is a known default value")
+        if len(secret) < MIN_SECRET_LENGTH:
+            problems.append(f"JWT_SECRET is shorter than {MIN_SECRET_LENGTH} characters")
+        if self.signed_url_secret and len(self.signed_url_secret) < MIN_SECRET_LENGTH:
+            problems.append(f"SIGNED_URL_SECRET is shorter than {MIN_SECRET_LENGTH} characters")
+        if problems:
+            raise ValueError("Refusing to start with ENVIRONMENT=production: " + "; ".join(problems)
+                             + ". Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\"")
+        return self
 
     @property
     def apple_iap_configured(self) -> bool:

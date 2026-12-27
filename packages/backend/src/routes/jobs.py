@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from uuid import UUID, uuid4
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 from urllib.parse import quote
 import logging
 
@@ -17,12 +17,15 @@ from ..errors import ApiError, ErrorResponse
 from ..security import get_current_user, get_optional_user, safe_equal
 from ..models import ProcessingJob, CreditWallet, CreditTransaction
 from ..schemas import BatchJobsResponse, ProcessingJobResponse, JobCreatedResponse, JobPage, TransactionPage
-from ..api_models import (ACTIVE_JOB_STATUSES, CreditEstimateResponse, DeleteJobsResponse, SupportedScalesResponse, WalletResponse)
+from ..api_models import (utc_z, ACTIVE_JOB_STATUSES, CreditEstimateResponse, DeleteJobsResponse, SupportedScalesResponse, WalletResponse)
 from ..media import media_type_for
 from ..pagination import paginate, DEFAULT_LIMIT, MAX_LIMIT
 from ..ratelimit import enforce_job_creation
 from ..config import get_settings
-from ..utils import get_supported_scales as get_scales_for_type, get_target_resolution, get_resolution_suffix
+from ..utils import (get_supported_scales as get_scales_for_type, get_target_resolution, get_resolution_suffix,
+                     stored_input_filename, content_disposition)
+from ..scaling import RESOLUTION_RANK, compute_output_size, resolution_label
+from ..mediacheck import inspect_media
 from ..credits import FACE_ENHANCE_AVAILABLE, calculate_job_credits, format_credits_breakdown
 from ..storage import get_storage, input_key, job_prefix
 from ..plans import get_user_plan
@@ -45,46 +48,41 @@ def delete_job_files(job: ProcessingJob) -> None:
     storage.delete_prefix(job_prefix(job.id))
 
 
+# Example source used to show what each scale gives (the real output depends on the uploaded file)
+EXAMPLE_SOURCE = {"image": (640, 360), "video": (960, 540)}
+
+
 @router.get("/supported-scales", response_model=SupportedScalesResponse)
 async def get_supported_scales(file_type: str = Query(..., description="'image' or 'video'",
                                                        json_schema_extra={"enum": ["image", "video"]})):
     """Get supported upscaling scales for a file type.
 
-    Args:
-        file_type: "image" or "video"
+    A scale is a true multiple of the source size (2x of 1920x1080 is 3840x2160), capped at 4K
+    (3840x2160, or 2160x3840 for portrait); the real size is computed per file. `resolution` shows
+    the result for an example source (640x360 image, 960x540 video).
 
     Returns:
         {"supported_scales": [2, 4], "options": [{scale: 2, label: "HD", resolution: "1280x720"}, ...]}
     """
-    if file_type == "image":
-        scales = [2, 4, 8]
-        options = [
-            {"scale": 2, "label": "HD", "resolution": "1280x720"},
-            {"scale": 4, "label": "2K", "resolution": "2560x1440"},
-            {"scale": 8, "label": "8K", "resolution": "10240x5760"},
-        ]
-    elif file_type == "video":
-        scales = [2, 3, 4]
-        options = [
-            {"scale": 2, "label": "1080p", "resolution": "1920x1080"},
-            {"scale": 3, "label": "2K", "resolution": "2560x1440"},
-            {"scale": 4, "label": "4K", "resolution": "3840x2160"},
-        ]
-    else:
+    if file_type not in RESOLUTION_LABELS:
         raise HTTPException(status_code=400, detail="file_type must be 'image' or 'video'")
+    width, height = EXAMPLE_SOURCE[file_type]
+    options = []
+    for scale in RESOLUTION_LABELS[file_type]:
+        out = compute_output_size(width, height, scale, even=file_type == "video")
+        options.append({"scale": scale, "label": resolution_label(out.width, out.height).upper(),
+                        "resolution": f"{out.width}x{out.height}",
+                        "output_width": out.width, "output_height": out.height})
+    return {"supported_scales": list(RESOLUTION_LABELS[file_type]), "options": options}
 
-    return {
-        "supported_scales": scales,
-        "options": options,
-    }
 
-
-# Output resolution label for each (file type, scale)
+# Accepted scales per file type (the value is the nominal name; the real output size comes from scaling.py)
 RESOLUTION_LABELS = {
     "image": {2: "hd", 4: "2k", 8: "8k"},
     "video": {2: "1080p", 3: "2k", 4: "4k"},
 }
-RESOLUTION_RANK = {"hd": 1, "1080p": 2, "2k": 3, "4k": 4, "8k": 5}
+# Guests may only make results up to this size
+ANONYMOUS_MAX_RESOLUTION = "1080p"
 ACTIVE_STATUSES = ACTIVE_JOB_STATUSES
 # Anonymous users may only make the smallest output of each type
 ANONYMOUS_SCALES = {"image": {2}, "video": {2}}
@@ -161,11 +159,32 @@ def _validate_scale(file_type: str, scale: int) -> None:
         raise ApiError(400, "invalid_scale", detail, scale=scale)
 
 
-def check_plan_limits(db: Session, user_id: Optional[UUID], file_types: list[str], scale: int) -> None:
-    """Enforce the plan: output resolution, files per request and concurrent jobs.
+def check_plan_resolution(db: Session, user_id: Optional[UUID], file_type: str, width: int, height: int) -> None:
+    """The plan decides by the real output size (see scaling.py), not by the scale name:
+    free users may make results up to 2K, so 2x of a small clip is fine and 2x of a 1080p clip is not."""
+    wanted = resolution_label(width, height)
+    if not user_id:
+        if RESOLUTION_RANK[wanted] > RESOLUTION_RANK[ANONYMOUS_MAX_RESOLUTION]:
+            raise _limit_error(401, "login_required", f"{wanted.upper()} output ({width}x{height}) requires signing in")
+        return
+    plan = get_user_plan(db, user_id)
+    allowed = plan.max_image_resolution if file_type == "image" else plan.max_video_resolution
+    if RESOLUTION_RANK[wanted] > RESOLUTION_RANK.get(allowed, 0):
+        raise _limit_error(
+            403, "plan_resolution_limit",
+            f"The result would be {width}x{height} ({wanted.upper()}), which is not included in the {plan.name} "
+            f"plan (max {allowed.upper()}). Upgrade to use it, or choose a lower scale.",
+            plan=plan.name, requested=wanted, max_allowed=allowed, output_width=width, output_height=height,
+        )
 
-    Raises 401 (anonymous asking for more than the free tier), 403 (resolution
-    or batch size above the plan) or 429 (too many active jobs)."""
+
+def check_plan_limits(db: Session, user_id: Optional[UUID], file_types: list[str], scale: int) -> None:
+    """Enforce what is known before the files are read: guest scale, files per request and
+    concurrent jobs. The output resolution is checked per file by check_plan_resolution once its
+    real size is known.
+
+    Raises 401 (anonymous asking for more than the free tier), 403 (batch size above the plan)
+    or 429 (too many active jobs)."""
     if not user_id:
         for ft in file_types:
             if scale not in ANONYMOUS_SCALES[ft]:
@@ -176,16 +195,6 @@ def check_plan_limits(db: Session, user_id: Optional[UUID], file_types: list[str
         return
 
     plan = get_user_plan(db, user_id)
-
-    for ft in set(file_types):
-        wanted = RESOLUTION_LABELS[ft][scale]
-        allowed = plan.max_image_resolution if ft == "image" else plan.max_video_resolution
-        if RESOLUTION_RANK[wanted] > RESOLUTION_RANK.get(allowed, 0):
-            raise _limit_error(
-                403, "plan_resolution_limit",
-                f"{wanted.upper()} {ft} output is not included in the {plan.name} plan (max {allowed.upper()}). Upgrade to use it.",
-                plan=plan.name, requested=wanted, max_allowed=allowed,
-            )
 
     if len(file_types) > plan.batch_size_limit:
         raise _limit_error(
@@ -206,16 +215,25 @@ def check_plan_limits(db: Session, user_id: Optional[UUID], file_types: list[str
         )
 
 
-def _job_settings(scale: int, denoise: int, sharpening: int, output_format: str, file_type: str) -> dict:
+def _job_settings(scale: int, denoise: int, sharpening: int, output_format: str, file_type: str,
+                  source=None, output=None) -> dict:
     # Denoise slider (0-100) -> strength (1.0 keeps detail, 0.0 max denoise)
-    return {
+    cfg = {
         "scale": scale,
-        # One source of truth per file type (utils.get_target_resolution), e.g. video 4K = 3840x2160
+        # Fixed nominal target when the real size is unknown (older jobs); see output_width/height otherwise
         "target_resolution": get_target_resolution(scale, file_type),
         "denoise_strength": 1.0 - (denoise / 100.0),
         "sharpening": sharpening,
         "output_format": output_format.lower(),
     }
+    if source is not None and output is not None:
+        cfg.update({
+            "source_width": source.width, "source_height": source.height,
+            "output_width": output.width, "output_height": output.height,
+            "effective_scale": output.effective_scale,
+            "target_resolution": f"{output.width}x{output.height}",
+        })
+    return cfg
 
 
 def _reserve_credits(db: Session, user_id: UUID, job: ProcessingJob, file_size_mb: float, scale: int) -> None:
@@ -241,7 +259,7 @@ def _reserve_credits(db: Session, user_id: UUID, job: ProcessingJob, file_size_m
         credit_amount=-needed,
         balance_before=before,
         balance_after=wallet.total_credits,
-        description=f"{job.job_type}: {file_size_mb:.2f}MB, {scale}x scale",
+        description=f"{job.job_type}: {file_size_mb:.2f}MB, {scale:g}x scale",
     ))
 
 
@@ -311,13 +329,22 @@ def create_jobs(
             if size_bytes > settings.max_file_size_mb * 1024 * 1024:
                 raise ApiError(413, "file_too_large", f"{file.filename} is larger than the {settings.max_file_size_mb} MB limit",
                                max_mb=settings.max_file_size_mb)
+            if size_bytes == 0:
+                raise ApiError(400, "empty_file", f"{file.filename} is empty (0 bytes)", filename=file.filename)
             key = input_key(job_id, file.filename)
             stored_ids.append(job_id)
             storage.save_fileobj(file.file, key)
 
+            # Look inside the file before anything is charged: junk gets a clear 400 here, not a
+            # failed job later. The inspection also gives the real size, which sets the output size.
+            with storage.local_copy(key) as stored_path:
+                source = inspect_media(stored_path, file_type)
+            output = compute_output_size(source.width, source.height, scale, even=file_type == "video")
+            check_plan_resolution(db, user_id, file_type, output.width, output.height)
+
             credits = calculate_job_credits(
                 file_size_mb=size_mb,
-                scale=scale,
+                scale=output.effective_scale,
                 file_type=file_type,
                 denoise_enabled=denoise > 0,
                 sharpening_enabled=sharpening > 0,
@@ -337,11 +364,12 @@ def create_jobs(
                 access_token_hash=token_hash,
                 job_type=job_type,
                 status="pending",
-                input_filename=file.filename,
+                input_filename=stored_input_filename(file.filename),
                 input_file_type=file_type,
                 input_file_path=key,
                 config=_job_settings(scale, denoise, sharpening,
-                                     _output_format_for(file_type, output_format, file.filename), file_type),
+                                     _output_format_for(file_type, output_format, file.filename), file_type,
+                                     source=source, output=output),
                 selected_enhancements={"denoise": denoise > 0, "face_enhance": face_enhance_enabled},
                 credits_reserved=credits if user_id else 0.0,
                 retention_until=retention_until,
@@ -349,7 +377,7 @@ def create_jobs(
             db.add(job)
             db.flush()
             if user_id and job.credits_reserved > 0:
-                _reserve_credits(db, user_id, job, size_mb, scale)
+                _reserve_credits(db, user_id, job, size_mb, output.effective_scale)
             job.guest_token = token  # returned once, to the creator; never stored
             jobs.append(job)
             logger.info(f"Accepted {job_type}: {file.filename} ({size_mb:.2f}MB, {scale}x, {job.credits_reserved} credits)")
@@ -369,16 +397,22 @@ def create_jobs(
                 return [winners[k] for k in keys]
         raise
 
-    for job in jobs:
+    for index, job in enumerate(jobs):
         try:
             _queue(job)
         except Exception as e:
+            # R2: this file and every later one were charged but will never run. Fail and refund them
+            # all now, so no pending, charged job is left behind. Earlier files were queued and run.
             logger.error(f"Failed to queue job {job.id}: {e}")
-            job.status = "failed"
-            job.error_message = "Failed to queue processing job"
-            refund_job(db, job, "could not queue the job")
+            queued_ids = [str(j.id) for j in jobs[:index]]
+            for unqueued in jobs[index:]:
+                unqueued.status = "failed"
+                unqueued.error_message = "Failed to queue processing job"
+                unqueued.completed_at = datetime.utcnow()
+                refund_job(db, unqueued, "could not queue the job")
             db.commit()
-            raise HTTPException(status_code=503, detail={"code": "queue_unavailable", "message": "Failed to queue job"})
+            raise ApiError(503, "queue_unavailable", "Failed to queue job. Your credits were returned; please try again.",
+                           failed_job_ids=[str(j.id) for j in jobs[index:]], queued_job_ids=queued_ids)
     for job in jobs:
         token = getattr(job, "guest_token", None)
         db.refresh(job)
@@ -393,12 +427,12 @@ def _created(job: ProcessingJob) -> JobCreatedResponse:
 
 
 @router.post("", response_model=JobCreatedResponse)
-async def create_job(
+def create_job(
     request: Request,
     file: UploadFile = File(...),
     scale: int = Form(4),
-    denoise: int = Form(0),  # 0-100 slider value
-    sharpening: int = Form(0),  # 0-100 slider value
+    denoise: int = Form(0, ge=0, le=100),  # 0-100 slider value
+    sharpening: int = Form(0, ge=0, le=100),  # 0-100 slider value
     face_enhance_enabled: bool = Form(False),
     output_format: str = Form("png"),  # png, jpg, webp for images; mp4, webm, mov for videos
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key", max_length=200),
@@ -411,8 +445,15 @@ async def create_job(
     Guests get an `access_token` in the response: keep it, and send it as the
     X-Job-Token header to read, download or cancel the job.
 
-    Signed-in clients may send an Idempotency-Key header. Repeating the request with
-    the same key returns the same job(s) without a second upload or charge.
+    Signed-in clients should send an Idempotency-Key header (any unique string, e.g. a UUID per
+    click, reused when the same request is retried). Repeating the request with the same key returns
+    the same job(s) without a second upload or charge; a different upload under the same key is a
+    409 idempotency_conflict.
+
+    The result is source size x scale (a true multiple, e.g. 2x of 1280x720 is 2560x1440), capped at
+    4K (3840x2160, mirrored for portrait). A source that already reaches the cap gets a 400
+    source_too_large_for_scale. Empty, damaged or renamed files get a 400 (empty_file, invalid_image,
+    invalid_video, no_video_stream) before any credit is charged.
 
     - Anonymous: HD image / 1080p video only
     - Signed in: limited by the plan (max resolution, concurrent jobs) and credits
@@ -433,12 +474,12 @@ async def create_job(
 
 
 @router.post("/batch", response_model=BatchJobsResponse)
-async def create_batch(
+def create_batch(
     request: Request,
     files: list[UploadFile] = File(..., description="One or more files; one job is created per file"),
     scale: int = Form(4),
-    denoise: int = Form(0),
-    sharpening: int = Form(0),
+    denoise: int = Form(0, ge=0, le=100),
+    sharpening: int = Form(0, ge=0, le=100),
     face_enhance_enabled: bool = Form(False),
     output_format: str = Form("png"),
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key", max_length=200),
@@ -611,7 +652,8 @@ RESULT_FILE_RESPONSE = {
     **RESULT_FILE_RESPONSE,
     **GUEST_JOB_RESPONSES,
     400: {"model": ErrorResponse, "description": "job_not_completed: the job has no result yet (see status in the details)"},
-    410: {"model": ErrorResponse, "description": "output_expired: the result was deleted after the retention period"}})
+    410: {"model": ErrorResponse, "description": "output_expired: the result was deleted after the retention period "
+          "(the job shows status 'expired')"}})
 async def download_result(
     job_id: UUID,
     user_id: Optional[UUID] = Depends(get_optional_user),
@@ -624,18 +666,21 @@ async def download_result(
     if job.status != "completed":
         raise ApiError(400, "job_not_completed", f"Job status is {job.status}, not completed", status=job.status)
 
+    expired = ApiError(410, "output_expired",
+                       "This result has expired and was deleted. Upload the file again to upscale it.", status="expired")
+    if job.files_deleted_at is not None:
+        raise expired
     if not job.output_file_path:
         raise HTTPException(status_code=404, detail="Output file not found")
 
     storage = get_storage()
     key = job.output_file_path
     if not storage.exists(key):
-        raise ApiError(410, "output_expired", "The result was deleted after the retention period")
+        raise expired
 
-    # Correct filename (URL-encoded for special chars)
+    # ASCII fallback plus RFC 5987 filename* for any characters
     filename = Path(key).name
-    encoded_filename = quote(filename.encode('utf-8'), safe='')
-    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"}
+    headers = {"Content-Disposition": content_disposition(filename)}
 
     local_path = storage.local_path(key)
     if local_path is not None:
@@ -669,38 +714,45 @@ async def get_user_credits(
 
 @router.post("/credits/estimate", response_model=CreditEstimateResponse)
 async def estimate_credits(
-    file_size_mb: float = Form(...),
+    file_size_mb: float = Form(..., ge=0),
     scale: int = Form(4),
-    file_type: str = Form("image"),
-    denoise: int = Form(0),
-    sharpening: int = Form(0),
+    file_type: Literal["image", "video"] = Form("image"),
+    denoise: int = Form(0, ge=0, le=100),
+    sharpening: int = Form(0, ge=0, le=100),
     face_enhance: bool = Form(False),
+    source_width: Optional[int] = Form(None, ge=1, le=100000, description="Width of the file in pixels (optional)"),
+    source_height: Optional[int] = Form(None, ge=1, le=100000, description="Height of the file in pixels (optional)"),
 ):
-    """Estimate credits required for an upscaling job. No authentication needed."""
+    """Estimate credits required for an upscaling job. No authentication needed.
+
+    Send source_width and source_height to price the real result (source x scale, capped at 4K);
+    the response then carries output_width, output_height, effective_scale and output_label, and a
+    source that already reaches the cap gets the same 400 source_too_large_for_scale as an upload.
+    Without them the nominal scale is priced and the output fields are null."""
+    _validate_scale(file_type, scale)
+    if (source_width is None) != (source_height is None):
+        raise ApiError(400, "invalid_dimensions", "Send both source_width and source_height, or neither")
+    output = None
+    priced_scale: float = scale
+    if source_width and source_height:
+        output = compute_output_size(source_width, source_height, scale, even=file_type == "video")
+        priced_scale = output.effective_scale
+
     denoise_enabled = denoise > 0
     sharpening_enabled = sharpening > 0
-
-    credits_required = calculate_job_credits(
-        file_size_mb=file_size_mb,
-        scale=scale,
-        file_type=file_type,
-        denoise_enabled=denoise_enabled,
-        sharpening_enabled=sharpening_enabled,
-        face_enhance_enabled=face_enhance,
-    )
-
-    breakdown = format_credits_breakdown(
-        file_size_mb=file_size_mb,
-        scale=scale,
-        file_type=file_type,
-        denoise_enabled=denoise_enabled,
-        sharpening_enabled=sharpening_enabled,
-        face_enhance_enabled=face_enhance,
-    )
+    common = dict(file_size_mb=file_size_mb, scale=priced_scale, file_type=file_type,
+                  denoise_enabled=denoise_enabled, sharpening_enabled=sharpening_enabled,
+                  face_enhance_enabled=face_enhance)
+    credits_required = calculate_job_credits(**common)
+    breakdown = format_credits_breakdown(**common)
 
     return {
         "credits_required": credits_required,
         "breakdown": breakdown["breakdown"],
+        "output_width": output.width if output else None,
+        "output_height": output.height if output else None,
+        "effective_scale": output.effective_scale if output else None,
+        "output_label": resolution_label(output.width, output.height) if output else None,
     }
 
 
@@ -721,7 +773,7 @@ async def get_credit_transactions(
                 "type": t.transaction_type,
                 "amount": t.credit_amount,
                 "description": t.description,
-                "created_at": t.created_at.isoformat(),
+                "created_at": utc_z(t.created_at),
             }
             for t in items
         ],

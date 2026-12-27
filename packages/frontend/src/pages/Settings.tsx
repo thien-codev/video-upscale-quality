@@ -37,7 +37,16 @@ export const Settings: React.FC<SettingsProps> = ({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
+    <div className="settings-root" style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: 'white' }}>
+      <style>{`
+        @media (max-width: 640px) {
+          .settings-root { height: auto !important; min-height: 100vh; overflow-x: hidden; }
+          .settings-body { padding: 16px 12px !important; overflow-y: visible !important; box-sizing: border-box; }
+          .settings-body * { min-width: 0; max-width: 100%; }
+          .settings-body > div { padding: 16px !important; }
+          .settings-body [data-testid^="mode-"] { padding: 12px !important; }
+        }
+      `}</style>
       <Header
         currentPage="Settings"
         onSignIn={() => onNavigate('signin')}
@@ -48,6 +57,7 @@ export const Settings: React.FC<SettingsProps> = ({
       />
 
       <div
+        className="settings-body"
         style={{
           flex: 1,
           display: 'flex',

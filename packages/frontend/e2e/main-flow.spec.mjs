@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -259,7 +260,7 @@ try {
   check('M6.2 /links 200', links.status === 200, `${links.status}`);
 
   // ===== M7 download =====
-  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.getByRole('button', { name: 'Download Result' }).click()]);
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.getByRole('button', { name: 'Download', exact: true }).click()]);
   const outUi = path.join(EV, dl.suggestedFilename());
   await dl.saveAs(outUi);
   const sz = fs.statSync(outUi).size;
@@ -273,7 +274,7 @@ try {
   const [codec, ow, oh, dur] = outInfo.split(',');
   const [, sw, sh, sdur] = ffprobe(IN_MP4).split(',');
   log(`output: ${outInfo}`);
-  check('M7.3 2x -> 1920x1080 h264, duration ~2.0s', codec === 'h264' && +ow === 1920 && +oh === 1080 && Math.abs(+dur - 2.0) <= 0.1, outInfo);
+  check('M7.3 2x -> true 2x of the 854x480 source (1708x960) h264, duration ~2.0s', codec === 'h264' && +ow === 1708 && +oh === 960 && Math.abs(+dur - 2.0) <= 0.1, outInfo);
   let playErr = '';
   try { execFileSync('ffmpeg', ['-v', 'error', '-i', outUi, '-f', 'null', '-'], { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { playErr = String(e.stderr || e); }
   check('M7.4 ffmpeg decodes with no errors', playErr === '', playErr.slice(0, 200));
@@ -401,7 +402,7 @@ try {
   await shot(p2, 'm2-session-renewed');
   const refreshBefore = await p2.evaluate(() => localStorage.getItem('refresh_token'));
   await p2.getByRole('button', { name: 'Sign out' }).click();
-  await visible(p2.locator('input[name=identifier]'));
+  await visible(p2.getByRole('button', { name: 'Sign in', exact: true })); // sign-out lands on a clean home
   await shot(p2, 'm2-after-signout');
   await p2.reload();
   const signedOut = await visible(p2.getByRole('button', { name: 'Sign in', exact: true }), 10000) && !(await p2.getByRole('button', { name: 'Sign out' }).count());
@@ -420,7 +421,7 @@ try {
     const ok = await visible(p2.getByRole('button', { name: 'Sign out' }), 15000);
     await shot(p2, `m2-signin-${ident.includes('@') ? 'email' : ident === ident.toUpperCase() ? 'upper' : 'username'}`);
     check(`M2.2 sign in with ${ident}`, ok);
-    if (ok) { await p2.getByRole('button', { name: 'Sign out' }).click(); await visible(p2.locator('input[name=identifier]')); }
+    if (ok) { await p2.getByRole('button', { name: 'Sign out' }).click(); await visible(p2.getByRole('button', { name: 'Sign in', exact: true })); }
   }
   const login = await api('POST', '/auth/login', { json: { username: USER.username, password: USER.password } });
   check('M2.2b POST /auth/login 200', login.status === 200, `${login.status}`);
@@ -458,7 +459,7 @@ try {
     fs.writeFileSync(f4, Buffer.from(await d4.arrayBuffer()));
     const i4 = ffprobe(f4);
     fs.writeFileSync(path.join(EV, 'ffprobe-output-4x.txt'), `${i4}\n`);
-    check('M7.3c 4x output 3840x2160', p4.job.status === 'completed' && i4.startsWith('h264,3840,2160'), `${p4.job.status} ${i4} (${p4.secs.toFixed(0)}s)`);
+    check('M7.3c 4x output 3416x1920 (true 4x, within the 4K cap)', p4.job.status === 'completed' && i4.startsWith('h264,3416,1920'), `${p4.job.status} ${i4} (${p4.secs.toFixed(0)}s)`);
   }
   setPlan(USER.username, 'free');
   await s2.ctx.close();
@@ -630,6 +631,284 @@ with e.begin() as c:
 
   // N13 oversized: needs config
   log('BLOCKED N13 oversized file 413: needs-config (max_file_size_mb is 5000); not exercised');
+
+
+  // =====================================================================================
+  // F-series: frontend fixes (double Export, offline polling, sign-out, usernames, mobile,
+  // drop zone, routing, output size, download name). Each flow seeds its own user via the API.
+  // =====================================================================================
+  const SEED_PNG = path.join(os.tmpdir(), `fe-seed-${RUN}.png`);
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x336699:s=64x48', '-frames:v', '1', SEED_PNG]);
+  const seedUser = async (tag) => {
+    const u = { username: `qa_${tag}_${RUN}`, email: `qa_${tag}_${RUN}@example.com`, password: USER.password };
+    const r = await api('POST', '/auth/register', { json: u });
+    return { ...u, token: r.data.access_token, refresh: r.data.refresh_token };
+  };
+  const authedCtx = async (u, opts = {}, label = 'f') => {
+    const c = await newCtx(opts, label);
+    await c.page.goto(WEB);
+    await c.page.evaluate(([t, r]) => { localStorage.setItem('token', t); if (r) localStorage.setItem('refresh_token', r); }, [u.token, u.refresh]);
+    await c.page.reload();
+    await visible(c.page.getByRole('button', { name: 'Sign out' }), 15000);
+    return c;
+  };
+  const flow = async (id, fn) => { try { await fn(); } catch (e) { record(id, false, `exception: ${String(e.message || e).split('\n')[0]}`); } };
+  const cancelAll = async (u) => {
+    const list = (await api('GET', '/jobs', { token: u.token })).data.items || [];
+    for (const j of list) if (['pending', 'queued', 'processing'].includes(j.status)) await api('POST', `/jobs/${j.id}/cancel`, { token: u.token });
+  };
+  const pageErrors = [];
+
+  // F1 double-click Export: one POST /jobs, with an Idempotency-Key, button busy meanwhile
+  await flow('F1', async () => {
+    const u = await seedUser('f1');
+    const c = await authedCtx(u, {}, 'f1'); const pg = c.page;
+    const posts = [];
+    await pg.route('**/api/v1/jobs', async (route) => {
+      const req = route.request();
+      if (req.method() === 'POST') { posts.push(req.headers()['idempotency-key'] || null); await new Promise((r) => setTimeout(r, 2500)); }
+      await route.continue();
+    });
+    await pg.setInputFiles('input[type=file][accept="video/*"]', IN_MP4);
+    await pg.locator('[data-testid=add-more-input]').waitFor({ state: 'attached', timeout: 30000 });
+    await pg.locator('button', { hasText: /^2x$/ }).click();
+    const exp = pg.getByTestId('export-button');
+    await exp.click();
+    await exp.click({ force: true, timeout: 1000 }).catch(() => {});
+    const busyText = await exp.innerText().catch(() => '');
+    const busyDisabled = await exp.isDisabled().catch(() => false);
+    await shot(pg, 'f1-export-busy');
+    await pg.getByText('Enhancing your file').waitFor({ timeout: 20000 });
+    check('F1 double Export: one POST /jobs, Idempotency-Key sent, button disabled+"Uploading" meanwhile', posts.length === 1 && !!posts[0] && busyDisabled && /Uploading/.test(busyText), `posts=${posts.length} key=${posts[0]} disabled=${busyDisabled} text="${busyText}"`);
+    await cancelAll(u);
+    await c.ctx.close();
+  });
+
+  // F2 + F6(cancel) + F3(sign-out while processing): offline polling keeps the page; bottom Cancel cancels
+  await flow('F2', async () => {
+    const u = await seedUser('f2');
+    const c = await authedCtx(u, {}, 'f2'); const pg = c.page;
+    await pg.setInputFiles('input[type=file][accept="video/*"]', SLOW_MP4);
+    await pg.locator('[data-testid=add-more-input]').waitFor({ state: 'attached', timeout: 30000 });
+    await pg.locator('button', { hasText: /^2x$/ }).click();
+    const created = pg.waitForResponse((r) => r.url().endsWith('/jobs') && r.request().method() === 'POST', { timeout: 60000 });
+    await pg.locator('button', { hasText: /^Export/ }).first().click();
+    const jobId = (await (await created).json()).id;
+    await pg.getByText('Enhancing your file').waitFor({ timeout: 20000 });
+    let blocking = true;
+    await pg.route(new RegExp(`/api/v1/jobs/${jobId}$`), (route) => (blocking ? route.abort('connectionfailed') : route.continue()));
+    const offlineShown = await visible(pg.getByTestId('offline-note'), 20000);
+    await shot(pg, 'f2-offline-reconnecting');
+    const stillOnProcessing = await pg.getByText('Enhancing your file').isVisible();
+    blocking = false;
+    const recovered = await pg.getByTestId('offline-note').waitFor({ state: 'hidden', timeout: 40000 }).then(() => true).catch(() => false);
+    check('F2 failed polls: offline note, page stays on Processing, resumes and note clears', offlineShown && stillOnProcessing && recovered, `offline=${offlineShown} stayed=${stillOnProcessing} recovered=${recovered}`);
+    // bottom Cancel cancels the job on the server
+    await pg.getByRole('main').getByRole('button', { name: 'Cancel', exact: true }).click();
+    await pg.waitForTimeout(1500);
+    const st = (await api('GET', `/jobs/${jobId}`, { token: u.token })).data.status;
+    check('F6 bottom Cancel cancels the job', st === 'cancelled', `job status ${st}`);
+    await c.ctx.close();
+  });
+
+  await flow('F3', async () => {
+    const u = await seedUser('f3');
+    const c = await authedCtx(u, {}, 'f3'); const pg = c.page;
+    const dialogs = []; pg.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+    await pg.setInputFiles('input[type=file][accept="video/*"]', SLOW_MP4);
+    await pg.locator('[data-testid=add-more-input]').waitFor({ state: 'attached', timeout: 30000 });
+    await pg.locator('button', { hasText: /^2x$/ }).click();
+    const created = pg.waitForResponse((r) => r.url().endsWith('/jobs') && r.request().method() === 'POST', { timeout: 60000 });
+    await pg.locator('button', { hasText: /^Export/ }).first().click();
+    const jobId = (await (await created).json()).id;
+    await pg.getByText('Enhancing your file').waitFor({ timeout: 20000 });
+    // second tab in the same browser profile
+    const tab2 = await c.ctx.newPage();
+    await tab2.goto(WEB);
+    await visible(tab2.getByRole('button', { name: 'Sign out' }), 10000);
+    await pg.getByRole('button', { name: 'Sign out' }).click(); // on the Processing page
+    const home = await visible(pg.getByText('Upscale Images & Videos with AI'), 10000);
+    await pg.waitForTimeout(4000);
+    const body = await pg.locator('body').innerText();
+    const store = await pg.evaluate(() => ({ t: localStorage.getItem('token'), r: localStorage.getItem('refresh_token'), g: sessionStorage.getItem('guestJobTokens'), h: location.hash }));
+    await shot(pg, 'f3-after-signout-on-processing');
+    check('F3 Sign out on Processing: clean home, no error toast, nothing left in storage', home && !/Could not process|session has expired|Failed to get job/.test(body) && !store.t && !store.r && !store.g && store.h === '#/' && !/slow_480p/.test(body), `home=${home} hash=${store.h} store=${JSON.stringify(store)}`);
+    const other = await visible(tab2.getByRole('button', { name: 'Sign in', exact: true }), 8000) && (await tab2.getByRole('button', { name: 'Sign out' }).count()) === 0;
+    await shot(tab2, 'f3-other-tab-signed-out');
+    check('F3 other tab detects sign-out (storage event)', other);
+    check('F6 no blocking alert()/confirm() dialogs in the sign-out flow', dialogs.length === 0, dialogs.join('|'));
+    await api('POST', `/jobs/${jobId}/cancel`, { token: u.token });
+    await c.ctx.close();
+  });
+
+  // F4 usernames: same local part on two domains, +tag emails
+  await flow('F4', async () => {
+    const results4 = [];
+    for (const email of [`dupe_${RUN}@one.example.com`, `dupe_${RUN}@two.example.com`, `plus_${RUN}+tag@example.com`]) {
+      const c = await newCtx({}, 'f4'); const pg = c.page;
+      await openSignIn(pg);
+      await pg.getByRole('button', { name: 'Create an account' }).click();
+      await pg.locator('input[name=email]').fill(email);
+      await pg.locator('input[name=password]').fill(USER.password);
+      await uiSubmitAuth(pg, 'Create account');
+      const ok = await visible(pg.getByRole('button', { name: 'Sign out' }), 15000);
+      const txt = ok ? '' : (await pg.locator('[role=alert]').allInnerTexts()).join(' ');
+      if (!ok) await shot(pg, 'f4-register-error');
+      results4.push({ email, ok, txt });
+      await c.ctx.close();
+    }
+    check('F4 sign-up works for same local part on two domains and for +tag emails, no raw regex error', results4.every((r) => r.ok && !/pattern|\^\[/.test(r.txt)), JSON.stringify(results4.map((r) => [r.email, r.ok, r.txt])));
+  });
+
+  // F5 mobile 390px
+  let seededJob = null;
+  await flow('F5', async () => {
+    const u = await seedUser('f5');
+    const sj = await api('POST', '/jobs', { token: u.token, form: await fileForm(SEED_PNG, { scale: 2, output_format: 'png' }, 'a_really_long_holiday_photo_name_for_mobile_layout.png') });
+    seededJob = { id: sj.data.id, user: u };
+    const c = await authedCtx(u, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }, 'f5'); const pg = c.page;
+    const menu = pg.getByRole('button', { name: 'Menu' });
+    const hasMenu = await visible(menu, 5000);
+    await shot(pg, 'f5-mobile-home');
+    const reached = {};
+    for (const name of ['History', 'Pricing', 'Settings']) {
+      await menu.click();
+      await pg.getByRole('navigation', { name: 'Main' }).getByRole('button', { name, exact: true }).click();
+      await pg.waitForTimeout(700);
+      reached[name] = await pg.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, h: location.hash }));
+      await shot(pg, `f5-mobile-${name.toLowerCase()}`);
+    }
+    const noOverflow = reached.History.sw <= reached.History.cw && reached.Settings.sw <= reached.Settings.cw;
+    check('F5 mobile: hamburger reaches History/Pricing/Settings; History+Settings have no horizontal overflow', hasMenu && reached.History.h === '#/history' && reached.Pricing.h === '#/pricing' && reached.Settings.h === '#/settings' && noOverflow, JSON.stringify(reached));
+    // upload page: Export reachable without a tiny inner scroller
+    await menu.click();
+    await pg.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Upscaler', exact: true }).click();
+    await pg.setInputFiles('input[type=file][accept="image/*"]', SEED_PNG);
+    await pg.locator('[data-testid=add-more-input]').waitFor({ state: 'attached', timeout: 30000 });
+    const exp = pg.getByTestId('export-button');
+    await exp.scrollIntoViewIfNeeded();
+    const inScroller = await exp.evaluate((el) => { for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) { const o = getComputedStyle(n).overflowY; if ((o === 'auto' || o === 'scroll') && n.scrollHeight > n.clientHeight + 2 && n.clientHeight < 400) return true; } return false; });
+    const box = await exp.boundingBox();
+    await shot(pg, 'f5-mobile-export');
+    check('F5 mobile upload: Export visible and not inside a small inner scroller', !!box && box.y < 844 && !inScroller, `y=${box && box.y} inScroller=${inScroller}`);
+    await c.ctx.close();
+  });
+
+  // F6 drop zone, wallet flash, wallet error, download error as toast
+  await flow('F6', async () => {
+    const u = await seedUser('f6');
+    const c = await authedCtx(u, {}, 'f6'); const pg = c.page;
+    const dialogs = []; pg.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+    const chooser = pg.waitForEvent('filechooser', { timeout: 5000 }).then(() => true).catch(() => false);
+    await pg.getByTestId('home-dropzone').click({ position: { x: 40, y: 40 } });
+    check('F6 clicking the drop zone opens the file chooser', await chooser);
+    let wallet = 'slow';
+    await pg.route('**/jobs/credits/wallet', async (route) => {
+      if (wallet === 'slow') { await new Promise((r) => setTimeout(r, 2000)); return route.continue(); }
+      return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"x","message":"boom"}}', headers: { 'access-control-allow-origin': '*' } });
+    });
+    await pg.setInputFiles('input[type=file][accept="image/*"]', SEED_PNG);
+    await pg.locator('[data-testid=add-more-input]').waitFor({ state: 'attached', timeout: 30000 });
+    await pg.waitForTimeout(800);
+    const early = await pg.locator('body').innerText();
+    const exportEnabled = await pg.getByTestId('export-button').isEnabled();
+    check('F6 no false "0 credits" / "Insufficient credits" flash while the wallet loads, Export enabled', !/balance:\s*0\.0/i.test(early) && !/Insufficient credits/.test(early) && exportEnabled, early.replace(/\s+/g, ' ').match(/Your balance[^C]*C?[^ ]*/i)?.[0] || '');
+    await shot(pg, 'f6-wallet-loading');
+    wallet = 'error';
+    await pg.reload();
+    await pg.setInputFiles('input[type=file][accept="image/*"]', SEED_PNG);
+    await pg.locator('[data-testid=add-more-input]').waitFor({ state: 'attached', timeout: 30000 });
+    const retry = await visible(pg.getByTestId('wallet-retry'), 8000);
+    await shot(pg, 'f6-wallet-error');
+    check('F6 wallet failure: "Could not load balance" with Retry (no fake 0)', retry && !/balance:\s*0\.0/i.test(await pg.locator('body').innerText()));
+    check('F6 no blocking dialogs', dialogs.length === 0, dialogs.join('|'));
+    await c.ctx.close();
+  });
+
+  // F7 + F9: completed job deep link, refresh, Back, expired job, download name
+  await flow('F7', async () => {
+    if (!seededJob) throw new Error('no seeded job (F5 failed)');
+    const { id, user: u } = seededJob;
+    const done = await pollJob(u.token, id);
+    if (done.job.status !== 'completed') throw new Error(`seed job ${done.job.status}`);
+    const c = await authedCtx(u, {}, 'f7'); const pg = c.page;
+    await pg.goto(`${WEB}/#/results/${id}`);
+    const loaded = await visible(pg.getByText(/Done\s*·/), 15000);
+    await pg.reload();
+    const afterReload = await visible(pg.getByText(/Done\s*·/), 15000);
+    const hash = await pg.evaluate(() => location.hash);
+    await shot(pg, 'f7-results-deeplink');
+    const noSliderOriginal = (await pg.getByText('Original', { exact: true }).count()) === 0;
+    check('F7 /results/<id> deep link loads from the API and survives refresh (no empty Original side)', loaded && afterReload && hash === `#/results/${id}` && noSliderOriginal, `loaded=${loaded} reload=${afterReload} hash=${hash} noOriginal=${noSliderOriginal}`);
+    // F9 download name from Content-Disposition
+    const apiDl = await fetch(`${API}/jobs/${id}/download`, { headers: { Authorization: `Bearer ${u.token}` } });
+    const cd = apiDl.headers.get('content-disposition') || '';
+    const serverName = (/filename\*=UTF-8''([^;]+)/i.exec(cd) || /filename="?([^";]+)"?/i.exec(cd) || [])[1];
+    const [dl] = await Promise.all([pg.waitForEvent('download', { timeout: 30000 }), pg.getByRole('button', { name: 'Download', exact: true }).click()]);
+    check('F9 Download uses the server Content-Disposition name', !!serverName && dl.suggestedFilename() === decodeURIComponent(serverName), `header="${cd}" saved="${dl.suggestedFilename()}"`);
+    // RFC 5987 name via a faithful mock
+    await pg.route(`**/api/v1/jobs/${id}/download`, async (route) => {
+      const real = await route.fetch();
+      await route.fulfill({ response: real, headers: { ...real.headers(), 'content-disposition': `attachment; filename="fallback.png"; filename*=UTF-8''my%20photo_upscaled.png`, 'access-control-expose-headers': 'content-disposition' } });
+    });
+    const [dl2] = await Promise.all([pg.waitForEvent('download', { timeout: 30000 }), pg.getByRole('button', { name: 'Download', exact: true }).click()]);
+    check('F9 filename* (RFC 5987) is honoured', dl2.suggestedFilename() === 'my photo_upscaled.png', dl2.suggestedFilename());
+    // download failure -> toast, not alert
+    const dialogs = []; pg.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+    await pg.unroute(`**/api/v1/jobs/${id}/download`);
+    await pg.route(`**/api/v1/jobs/${id}/download`, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}', headers: { 'access-control-allow-origin': '*' } }));
+    await pg.getByRole('button', { name: 'Download', exact: true }).click();
+    const toasted = await visible(pg.getByText(/Download failed/), 5000);
+    check('F6 download failure shows a toast, no alert()', toasted && dialogs.length === 0, `toast=${toasted} dialogs=${dialogs}`);
+    await pg.unroute(`**/api/v1/jobs/${id}/download`);
+    // history deep link + Back button
+    await pg.goto(`${WEB}/#/history`);
+    const hist = await visible(pg.locator('[data-testid=history-row]'), 10000);
+    await pg.getByRole('button', { name: 'Pricing', exact: true }).click();
+    await pg.getByRole('button', { name: 'Settings', exact: true }).click();
+    await pg.goBack();
+    const onPricing = (await pg.evaluate(() => location.hash)) === '#/pricing';
+    await pg.goBack();
+    const onHistory = await visible(pg.locator('[data-testid=history-row]'), 10000);
+    check('F7 /history deep link and Back button keep the page', hist && onPricing && onHistory, `hist=${hist} pricing=${onPricing} history=${onHistory}`);
+    // unknown / expired job
+    await pg.goto(`${WEB}/#/results/00000000-0000-0000-0000-000000000000`);
+    await pg.reload();
+    const msg = await visible(pg.getByTestId('job-error'), 10000);
+    await shot(pg, 'f7-unknown-job');
+    check('F7 unknown or expired job shows a clear message', msg && /no longer exists|expired/i.test(await pg.getByTestId('job-error').innerText()));
+    await c.ctx.close();
+  });
+
+  // F8 output size from the estimate endpoint (faithful mocks: field present, capped, absent)
+  await flow('F8', async () => {
+    const u = await seedUser('f8');
+    const c = await authedCtx(u, {}, 'f8'); const pg = c.page;
+    let mode = 'size';
+    await pg.route('**/jobs/credits/estimate', async (route) => {
+      const real = await route.fetch();
+      const body = await real.json();
+      if (mode === 'size') { body.output_width = 128; body.output_height = 96; }
+      if (mode === 'none') { delete body.output_width; delete body.output_height; delete body.capped; delete body.output_label; delete body.effective_scale; }
+      if (mode === 'cap') { body.output_width = 3840; body.output_height = 2160; body.capped = true; }
+      await route.fulfill({ response: real, json: body });
+    });
+    await pg.setInputFiles('input[type=file][accept="image/*"]', SEED_PNG);
+    await pg.locator('[data-testid=add-more-input]').waitFor({ state: 'attached', timeout: 30000 });
+    const size = await visible(pg.getByTestId('output-size'), 8000);
+    const sizeTxt = size ? await pg.getByTestId('output-size').innerText() : '';
+    await shot(pg, 'f8-output-size');
+    mode = 'cap';
+    await pg.locator('button', { hasText: /^8x$/ }).click();
+    const cap = await visible(pg.getByTestId('cap-message'), 8000);
+    await shot(pg, 'f8-cap-message');
+    mode = 'none';
+    await pg.locator('button', { hasText: /^2x$/ }).click();
+    await pg.waitForTimeout(1200);
+    const none = (await pg.getByTestId('output-size').count()) === 0 && (await pg.getByTestId('cap-message').count()) === 0;
+    check('F8 output size shown when the estimate has it, cap message when capped, old text when absent', size && /128×96/.test(sizeTxt) && cap && none, `size="${sizeTxt}" cap=${cap} absentOk=${none}`);
+    await c.ctx.close();
+  });
 
   // N6 rate limit last
   const ipHits = []; let first429 = -1;

@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
+from ..utils import content_disposition
 from ..db import get_db
 from ..errors import ApiError
 from ..media import make_preview, make_thumbnail, media_type_for, scratch_file
@@ -55,10 +56,14 @@ def _completed_job(db: Session, job_id: UUID) -> ProcessingJob:
     job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
     if job is None:
         raise ApiError(404, "not_found", "Job not found")
+    if job.status == "completed" and job.files_deleted_at is not None:
+        raise ApiError(410, "output_expired", "This result has expired and was deleted. Upload the file again to upscale it.",
+                       status="expired")
     if job.status != "completed" or not job.output_file_path:
         raise ApiError(409, "job_not_completed", f"Job status is {job.status}, not completed", status=job.status)
-    if job.files_deleted_at is not None or not get_storage().exists(job.output_file_path):
-        raise ApiError(410, "output_expired", "The result was deleted after the retention period")
+    if not get_storage().exists(job.output_file_path):
+        raise ApiError(410, "output_expired", "This result has expired and was deleted. Upload the file again to upscale it.",
+                       status="expired")
     return job
 
 
@@ -88,8 +93,7 @@ def result_links(
 
 
 def _serve(storage, key: str, media_type: str, filename: str, disposition: str):
-    safe = quote(filename.encode("utf-8"), safe="")
-    headers = {"Content-Disposition": f"{disposition}; filename*=UTF-8''{safe}",
+    headers = {"Content-Disposition": content_disposition(filename, disposition),
                "Cache-Control": "private, max-age=60"}
     local = storage.local_path(key)
     if local is not None:
