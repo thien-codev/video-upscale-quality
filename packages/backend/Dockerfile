@@ -24,6 +24,23 @@ RUN --mount=type=secret,id=ca_cert,required=false \
     if [ -f /run/secrets/ca_cert ]; then export PIP_CERT=/run/secrets/ca_cert; fi; \
     pip install --upgrade pip && pip install -r requirements.txt
 
+# Optional AI image upscaling on the CPU (small Real-ESRGAN model, ~200 MB of PyTorch CPU wheels
+# and the 5 MB weights). Default false: images then use Lanczos.
+#   docker build --build-arg INSTALL_CPU_AI=true ...
+ARG INSTALL_CPU_AI=false
+ARG CPU_AI_MODEL_URL=https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth
+ARG CPU_AI_MODEL_SHA256=8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292
+ENV MODEL_DIR=/app/models
+COPY packages/backend/requirements-cpu-ai.txt .
+RUN --mount=type=secret,id=ca_cert,required=false \
+    if [ "$INSTALL_CPU_AI" = "true" ]; then \
+        CA=""; if [ -f /run/secrets/ca_cert ]; then export PIP_CERT=/run/secrets/ca_cert; CA="--cacert /run/secrets/ca_cert"; fi; \
+        pip install -r requirements-cpu-ai.txt \
+        && mkdir -p /app/models \
+        && curl -fsSL $CA -o /app/models/realesr-general-x4v3.pth "$CPU_AI_MODEL_URL" \
+        && echo "$CPU_AI_MODEL_SHA256  /app/models/realesr-general-x4v3.pth" | sha256sum -c -; \
+    fi
+
 # Upscaling scripts the worker shells out to (repo layout is kept: /app/scripts)
 COPY scripts /app/scripts
 COPY packages/backend /app/packages/backend

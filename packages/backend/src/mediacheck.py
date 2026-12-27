@@ -31,20 +31,37 @@ class MediaInfo(NamedTuple):
     duration: Optional[float] = None
 
 
+def oriented_size(im) -> tuple[int, int]:
+    """Size as displayed: EXIF orientations 5-8 (phone photos held upright) swap width and height.
+    The upscale script rotates the pixels the same way, so output sizes must use this."""
+    try:
+        orientation = im.getexif().get(0x0112)
+    except Exception:
+        orientation = None
+    w, h = im.size
+    return (h, w) if orientation in (5, 6, 7, 8) else (w, h)
+
+
 def inspect_image(path: Path) -> MediaInfo:
     from PIL import Image
 
     settings = get_settings()
     try:
         with Image.open(path) as im:
-            fmt, (width, height) = im.format, im.size
+            fmt, (width, height) = im.format, oriented_size(im)
             if fmt not in IMAGE_FORMATS:
                 raise ApiError(400, "invalid_image", "This is not a supported image (use JPG, PNG, WebP or BMP).")
             if width * height > settings.max_image_pixels:
                 raise ApiError(400, "image_too_large",
                                f"This image has more than {settings.max_image_pixels // 1_000_000} megapixels.",
                                max_pixels=settings.max_image_pixels)
-            im.verify()
+            if settings.upscale_mode == "cpu" and width * height > settings.cpu_ai_max_input_pixels:
+                raise ApiError(400, "image_too_large",
+                               f"This image has more than {settings.cpu_ai_max_input_pixels // 1_000_000} megapixels. "
+                               "Please use a smaller image.",
+                               max_pixels=settings.cpu_ai_max_input_pixels)
+        with Image.open(path) as im2:
+            im2.verify()  # needs a fresh handle: reading EXIF above already touched the file
     except ApiError:
         raise
     except Image.DecompressionBombError:

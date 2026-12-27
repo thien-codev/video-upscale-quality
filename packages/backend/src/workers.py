@@ -115,7 +115,8 @@ def _upscale_image(job: ProcessingJob, input_path: Path, out_dir: Path, progress
         raise JobCancelled()
     if not result['success']:
         raise Exception(result['error'])
-    return {'output': result['output_path'], 'processing_time_seconds': result['processing_time_seconds']}
+    return {'output': result['output_path'], 'processing_time_seconds': result['processing_time_seconds'],
+            'mode': result.get('mode'), 'notes': result.get('notes') or []}
 
 
 def _upscale_video(job: ProcessingJob, input_path: Path, out_dir: Path, progress_callback, should_cancel) -> dict:
@@ -225,6 +226,7 @@ def run_job(job_id: str, worker_id: str = None, redelivered: bool = False) -> di
             ProcessingJob.status: "completed",
             ProcessingJob.completed_at: datetime.utcnow(),
             ProcessingJob.processing_time_seconds: result['processing_time_seconds'],
+            **({ProcessingJob.processing_provider: f"local_cpu_{result['mode']}"} if result.get('mode') else {}),
             ProcessingJob.progress_percentage: 100,
             ProcessingJob.estimated_remaining_seconds: 0,
         }, synchronize_session=False)
@@ -236,7 +238,7 @@ def run_job(job_id: str, worker_id: str = None, redelivered: bool = False) -> di
         _consume_credits(db, job)
         db.commit()
         publish_job_event(job_id_uuid, 'completed', progress=100)
-        logger.info(f"{job.job_type} completed: {job_id} -> {storage.name}:{key}")
+        logger.info(f"{job.job_type} completed: {job_id} -> {storage.name}:{key} mode={result.get('mode') or 'n/a'} notes={result.get('notes') or []}")
         return {'status': 'success', 'output_key': key}
 
     except JobCancelled:

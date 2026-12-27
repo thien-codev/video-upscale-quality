@@ -143,6 +143,9 @@ class Settings(BaseSettings):
     reaper_pending_timeout_minutes: int = 15  # pending and no longer in the broker for longer than this
     # Upload content checks (before any credit is charged)
     max_image_pixels: int = 100_000_000  # decoded size of an input image (decompression-bomb guard)
+    # UPSCALE_MODE=cpu runs the small Real-ESRGAN model on the CPU: larger inputs are refused (image_too_large)
+    cpu_ai_max_input_pixels: int = 16_000_000
+    upscale_mode: str = "gpu"  # UPSCALE_MODE: cpu or gpu
     max_video_duration_seconds: int = 7200
     # Output cap: the longest/shortest side of the largest result (4K UHD), orientation aware
     max_output_long_side: int = 3840
