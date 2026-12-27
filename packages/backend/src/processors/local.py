@@ -15,7 +15,9 @@ from .base import (
     ProcessorInfo,
     ProcessorCapabilities,
 )
+from ..config import get_settings
 from .runner import run_command
+from ..mediacheck import oriented_size
 
 logger = logging.getLogger(__name__)
 
@@ -71,9 +73,14 @@ class LocalImageUpscaler(ImageUpscaleProvider):
 
         try:
             with Image.open(input_path) as img:
-                input_resolution = img.size
+                input_resolution = oriented_size(img)
         except Exception as e:
             return _failure(f'Could not read the image: {e}', output_path=None)
+
+        if self.use_cpu:
+            limit = get_settings().cpu_ai_max_input_pixels
+            if input_resolution[0] * input_resolution[1] > limit:
+                return _failure(f'image_too_large: more than {limit // 1_000_000} megapixels', output_path=None)
 
         if progress_callback:
             progress_callback(0, None)
@@ -88,6 +95,8 @@ class LocalImageUpscaler(ImageUpscaleProvider):
         ]
         if config.target_size:
             cmd.extend(["--size", f"{config.target_size[0]}x{config.target_size[1]}"])
+        if self.use_cpu:
+            cmd.extend(["--max-pixels", str(get_settings().cpu_ai_max_input_pixels)])
         output_fmt = config.output_format or output_path.suffix.lstrip('.')
         if output_fmt:
             cmd.extend(["--output-format", output_fmt])
@@ -112,20 +121,33 @@ class LocalImageUpscaler(ImageUpscaleProvider):
 
         if progress_callback:
             progress_callback(100, 0)
-        logger.info(f"Image upscaling completed: {input_resolution} -> {output_resolution} in {run.duration_seconds:.1f}s")
+        mode = None
+        notes: list = []
+        if self.use_cpu:
+            for line in run.stdout.splitlines():
+                if line.startswith("WARNING:"):
+                    logger.warning(f"Image upscaler: {line}")
+                elif line.startswith("NOTE:"):
+                    notes.append(line.split(":", 1)[1].strip())
+                elif line.startswith("MODE:"):
+                    mode = line.split(":", 1)[1].strip()  # "ai" or "lanczos"
+        logger.info(f"Image upscaling completed: {input_resolution} -> {output_resolution} "
+                    f"in {run.duration_seconds:.1f}s mode={mode or 'n/a'} notes={notes}")
         return {
             'success': True,
             'output_path': str(output_path),
             'input_resolution': input_resolution,
             'output_resolution': output_resolution,
             'processing_time_seconds': run.duration_seconds,
+            'mode': mode,
+            'notes': notes,
             'error': None,
             'cancelled': False,
         }
 
     def get_capabilities(self) -> ProcessorInfo:
         return ProcessorInfo(
-            name="Local Real-ESRGAN MLX (Image)" if not self.use_cpu else "Local Lanczos CPU (Image)",
+            name="Local Real-ESRGAN MLX (Image)" if not self.use_cpu else "Local Real-ESRGAN small / Lanczos CPU (Image)",
             supported_operations=[ProcessorCapabilities.UPSCALE, ProcessorCapabilities.DENOISE],
             supported_scales=[2, 4, 8],
             supported_formats={

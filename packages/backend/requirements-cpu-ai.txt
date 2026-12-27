@@ -1,0 +1,7 @@
+# Optional: AI image upscaling on the CPU (UPSCALE_MODE=cpu). Without it the image
+# upscaler falls back to Lanczos. Install on top of requirements.txt:
+#   pip install -r requirements-cpu-ai.txt
+# or build the image with:  --build-arg INSTALL_CPU_AI=true
+# CPU-only wheels (about 200 MB) instead of the default CUDA build (about 2.5 GB).
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch>=2.2

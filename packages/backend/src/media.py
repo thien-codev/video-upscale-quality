@@ -61,9 +61,10 @@ def make_preview(source: Path, dest: Path) -> str:
 
 
 def _image_to_jpeg(source: Path, dest: Path, longest_side: int) -> None:
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     with Image.open(source) as im:
+        im = ImageOps.exif_transpose(im)
         im = im.convert("RGB")
         im.thumbnail((longest_side, longest_side))
         im.save(dest, format="JPEG", quality=82)
