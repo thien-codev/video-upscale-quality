@@ -169,7 +169,7 @@ def register(request: UserRegisterRequest, db: Session = Depends(get_db)):
              dependencies=[Depends(limit_by_ip("auth", "rate_limit_auth_per_minute"))])
 def login(request: UserLoginRequest, db: Session = Depends(get_db)):
     """Login with username (or email) and password. Returns a JWT access token."""
-    ident = request.identifier.lower()
+    ident = request.identifier.strip().lower()
     user = (
         db.query(User)
         .filter(or_(func.lower(User.username) == ident, func.lower(User.email) == ident))

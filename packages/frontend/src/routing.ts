@@ -28,3 +28,16 @@ export const buildHash = (page: string, jobId?: string | null): string => {
 };
 
 export const MISSING_JOB_MESSAGE = 'This job no longer exists or has expired. Results are deleted after 24 hours.';
+
+// Clean-URL links (/history, /results/<id>) are turned into the hash form the app uses.
+// Returns the address to show instead, or null when the address is already fine.
+export const pathToHashUrl = (pathname: string, search: string, hash: string): string | null => {
+  const path = pathname.replace(/\/+$/, '');
+  if (!path) return null;
+  // Hash links with their own meaning (#billing=..., #reset_token=...) keep working as they are
+  if (hash && !hash.startsWith('#/')) return null;
+  const head = path.split('/').filter(Boolean)[0];
+  if (!head || !(['upload', 'results', 'processing'].includes(head) || SIMPLE_PAGES.includes(head))) return null;
+  if (hash.startsWith('#/') && hash !== '#/') return `/${search}${hash}`;
+  return `/${search}#${path}`;
+};

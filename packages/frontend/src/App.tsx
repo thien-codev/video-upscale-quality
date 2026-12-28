@@ -12,13 +12,13 @@ import { Admin } from './pages/Admin';
 import { History } from './pages/History';
 import { theme, globalStyles } from './theme';
 import { Header, Button } from './components';
-import { parseRoute, buildHash, MISSING_JOB_MESSAGE } from './routing';
+import { parseRoute, buildHash, pathToHashUrl, MISSING_JOB_MESSAGE } from './routing';
 import { createSubmissionKeys, fingerprintOf } from './idempotency';
 import { normalizeScale, defaultFormat } from './scales';
 import { authAPI, jobsAPI, Job, HttpError, setTokenExpiredHandler } from './services/api';
 import { consumeOAuthFragment } from './oauthFragment';
 import toast, { Toaster } from 'react-hot-toast';
-import { classifyFile, UNSUPPORTED_FILE_MESSAGE } from './fileTypes';
+import { classifyFile, UNSUPPORTED_FILE_MESSAGE, EMPTY_FILE_MESSAGE } from './fileTypes';
 
 interface UploadedFileData {
   file: File;
@@ -53,6 +53,10 @@ interface AppState {
     format: string;
   };
 }
+
+// /history and /results/<id> open the same page as #/history and #/results/<id>
+const cleanUrl = pathToHashUrl(window.location.pathname, window.location.search, window.location.hash);
+if (cleanUrl) window.history.replaceState(null, '', cleanUrl);
 
 const oauthResult = consumeOAuthFragment();
 
@@ -300,6 +304,10 @@ function App() {
     const mediaType = classifyFile(file);
     if (!mediaType) {
       toast.error(UNSUPPORTED_FILE_MESSAGE, { duration: 5000 });
+      return;
+    }
+    if (file.size === 0) {
+      toast.error(EMPTY_FILE_MESSAGE, { duration: 5000 });
       return;
     }
     const fileUrl = URL.createObjectURL(file);

@@ -7,7 +7,7 @@ export const theme = {
     dark: '#1d1f20',
     text: '#1d1f20',
     textLight: 'rgba(29,31,32,.72)',
-    textMuted: 'rgba(29,31,32,.6)',
+    textMuted: 'rgba(29,31,32,.68)',
     border: 'rgba(29,31,32,.16)',
     borderDark: 'rgba(29,31,32,.35)',
     disabled: '#c9cacd',

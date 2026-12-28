@@ -29,7 +29,7 @@ from ..mediacheck import inspect_media
 from ..credits import FACE_ENHANCE_AVAILABLE, calculate_job_credits, format_credits_breakdown
 from ..storage import get_storage, input_key, job_prefix
 from ..plans import get_user_plan
-from ..ledger import refund_job
+from ..ledger import get_wallet_for_update, refund_job
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from ..workers import process_image_upscale, process_video_upscale
@@ -204,6 +204,9 @@ def check_plan_limits(db: Session, user_id: Optional[UUID], file_types: list[str
         )
 
     limit = min(plan.concurrent_jobs, settings.max_concurrent_jobs)
+    # Serialise this user's uploads: the wallet row lock is held until commit, so two
+    # simultaneous uploads cannot both count the same free slot (no-op on SQLite)
+    get_wallet_for_update(db, user_id)
     active = db.query(ProcessingJob).filter(
         ProcessingJob.user_id == user_id, ProcessingJob.status.in_(ACTIVE_STATUSES)
     ).count()
@@ -238,20 +241,19 @@ def _job_settings(scale: int, denoise: int, sharpening: int, output_format: str,
 
 def _reserve_credits(db: Session, user_id: UUID, job: ProcessingJob, file_size_mb: float, scale: int) -> None:
     """Debit the wallet for a job and write the 'reserve' ledger row. Raises 402."""
-    wallet = db.query(CreditWallet).filter(CreditWallet.user_id == user_id).with_for_update().first()
-    if not wallet:
-        wallet = CreditWallet(user_id=user_id, subscription_credits=0.0, purchased_credits=0.0)
-        db.add(wallet)
-        db.flush()
-    needed = job.credits_reserved
+    wallet = get_wallet_for_update(db, user_id)
+    needed = round(job.credits_reserved, 2)
     if wallet.total_credits < needed:
         raise _limit_error(402, "insufficient_credits",
                            f"Insufficient credits. You have {wallet.total_credits}, but need {needed} for this operation.",
                            available=wallet.total_credits, required=needed)
     before = wallet.total_credits
-    from_sub = min(wallet.subscription_credits, needed)
-    wallet.subscription_credits -= from_sub
-    wallet.purchased_credits = max(0.0, wallet.purchased_credits - (needed - from_sub))
+    from_sub = round(min(wallet.subscription_credits, needed), 2)
+    from_purchased = round(needed - from_sub, 2)
+    wallet.subscription_credits = round(wallet.subscription_credits - from_sub, 2)
+    wallet.purchased_credits = round(max(0.0, wallet.purchased_credits - from_purchased), 2)
+    # Remember which bucket paid, so a refund goes back to the same one
+    job.config = {**(job.config or {}), "credit_split": {"subscription": from_sub, "purchased": from_purchased}}
     db.add(CreditTransaction(
         user_id=user_id,
         job_id=job.id,

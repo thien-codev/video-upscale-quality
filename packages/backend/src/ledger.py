@@ -35,9 +35,9 @@ def add_credits(
     wallet = get_wallet_for_update(db, user_id)
     before = wallet.total_credits
     if bucket == "subscription":
-        wallet.subscription_credits += amount
+        wallet.subscription_credits = round(wallet.subscription_credits + amount, 2)
     else:
-        wallet.purchased_credits += amount
+        wallet.purchased_credits = round(wallet.purchased_credits + amount, 2)
     tx = CreditTransaction(
         user_id=user_id,
         job_id=job_id,
@@ -68,15 +68,22 @@ def refund_job(db: Session, job, reason: str) -> bool:
     if already:
         return False
     before = wallet.total_credits
-    wallet.subscription_credits += job.credits_reserved
+    amount = round(job.credits_reserved, 2)
+    split = (job.config or {}).get("credit_split") if isinstance(job.config, dict) else None
+    if split and round(split.get("subscription", 0) + split.get("purchased", 0), 2) == amount:
+        back_sub, back_purchased = split["subscription"], split["purchased"]
+    else:  # jobs created before the split was recorded
+        back_sub, back_purchased = amount, 0.0
+    wallet.subscription_credits = round(wallet.subscription_credits + back_sub, 2)
+    wallet.purchased_credits = round(wallet.purchased_credits + back_purchased, 2)
     db.add(CreditTransaction(
         user_id=job.user_id,
         job_id=job.id,
         transaction_type="refund",
-        credit_amount=job.credits_reserved,
+        credit_amount=amount,
         balance_before=before,
         balance_after=wallet.total_credits,
-        description=f"Refunded {job.credits_reserved} credits: {reason}",
+        description=f"Refunded {amount} credits: {reason}",
     ))
     db.flush()
     return True
